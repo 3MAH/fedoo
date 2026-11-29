@@ -6,16 +6,33 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- **`tangent_depends_on_dt` attribute of weak forms** (`False` by default,
+  `True` for `PoroMassStorage`): declares a tangent matrix that depends on the
+  time step, e.g. a rate term discretized as `1 / dt`. The nonlinear solver
+  then refreshes the matrix used for the prediction of an increment when the
+  time step changed.
+
+### Changed
+
+- **Poromechanics results with a varying time step** may differ from previous
+  versions for the increments that were accepted on their prediction (see the
+  fix below). Runs with a constant time step are not affected.
+- **Prediction matrix refresh on a time step change** now ignores round-off:
+  the time step is compared with a relative tolerance. With
+  `save_at_exact_time` a constant time step varies in its last bits, which
+  refreshed the matrix on arbitrary increments of transient problems.
+
 ### Fixed
 
-- Poromechanics: the prediction of an increment whose time step differs from
-  the previous one now uses the tangent of the new time step. The matrix of the
-  previous increment was reused, with its ``alpha / dt`` coupling and
-  ``(1 / M) / dt`` storage blocks, so an increment accepted on its prediction
-  (typically with the ``"Displacement"`` criterion while the load is held)
-  drained the fluid as if it lasted the previous time step. Weak forms declare
-  this with the new ``tangent_depends_on_dt`` attribute
-  (``tests/test_poromech_dt_change.py``).
+- **Poromechanics prediction after a time step change**: the prediction of an
+  increment whose time step differs from the previous one now uses the tangent
+  of the new time step. The matrix of the previous increment was reused, with
+  its `alpha / dt` coupling and `(1 / M) / dt` storage blocks, so an increment
+  accepted on its prediction (typically with the `"Displacement"` criterion
+  while the load is held) drained the fluid as if it lasted the previous time
+  step (`tests/test_poromech_dt_change.py`).
 
 ## [1.2.0] - 2026-11-20
 

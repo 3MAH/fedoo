@@ -13,6 +13,7 @@ same pore pressure as a converged solve.
 """
 
 import numpy as np
+import pytest
 
 import fedoo as fd
 
@@ -22,7 +23,7 @@ except ImportError:  # run directly from the tests directory
     from test_poromech_terzaghi import _build_column_problem
 
 
-def _consolidate(tol, name_suffix):
+def _consolidate(tol, name_suffix, use_simple=True):
     L = 1.0
     delta = -1.0e-4
     dt_load = 1.0e-3
@@ -31,7 +32,7 @@ def _consolidate(tol, name_suffix):
     t_end = t_load + 5 * dt_hold
 
     pb, _, _, top, bottom, side_x, side_y = _build_column_problem(
-        L=L, use_simple=True, name_suffix=name_suffix
+        L=L, use_simple=use_simple, name_suffix=name_suffix
     )
     pb.set_nr_criterion("Displacement", tol=tol, max_subiter=25)
 
@@ -48,11 +49,13 @@ def _consolidate(tol, name_suffix):
     return p_load, p_end
 
 
-def test_prediction_uses_tangent_of_new_time_step():
-    p_load_ref, p_end_ref = _consolidate(tol=1e-8, name_suffix="_dt_ref")
+@pytest.mark.parametrize("use_simple", [True, False], ids=["simple", "mixed"])
+def test_prediction_uses_tangent_of_new_time_step(use_simple):
+    suffix = "_simple" if use_simple else "_mixed"
+    p_load_ref, p_end_ref = _consolidate(1e-8, "_dt_ref" + suffix, use_simple)
     # tol=1: the Displacement error is below 1 by construction, so every
     # increment is accepted on its prediction
-    p_load, p_end = _consolidate(tol=1.0, name_suffix="_dt_pred")
+    p_load, p_end = _consolidate(1.0, "_dt_pred" + suffix, use_simple)
 
     assert p_load_ref > 0.0
     # the column drains significantly during the hold
@@ -72,6 +75,33 @@ def test_weakform_declares_dt_dependent_tangent():
     poro = fd.weakform.PoroMechanicsSimple(skeleton, fluid)
     assert poro.tangent_depends_on_dt
     assert not fd.weakform.StressEquilibrium(skeleton).tangent_depends_on_dt
+    # the flag belongs to the weak form holding the time-dependent term
+    with pytest.raises(AttributeError, match="sum of weak forms"):
+        poro.tangent_depends_on_dt = False
+
+
+def test_problem_detects_dt_dependent_tangent():
+    pb = _build_column_problem(use_simple=True, name_suffix="_dt_detect")[0]
+    assert pb._tangent_depends_on_dt()
+
+    mesh = fd.mesh.box_mesh(nx=2, ny=2, nz=2, elm_type="hex8")
+    skeleton = fd.constitutivelaw.ElasticIsotrop(1.0e6, 0.3)
+    wf = fd.weakform.StressEquilibrium(skeleton)
+    pb_meca = fd.problem.NonLinear(fd.Assembly.create(wf, mesh))
+    assert not pb_meca._tangent_depends_on_dt()
+
+
+def test_time_step_change_ignores_round_off():
+    pb = _build_column_problem(use_simple=True, name_suffix="_dt_round")[0]
+    # a constant time step of 0.1 as computed by nlsolve (next_time - time)
+    pb._dtime_prev = 0.1
+    pb.dtime = 0.30000000000000004 - 0.2
+    assert pb.dtime != pb._dtime_prev
+    assert not pb._time_step_changed()
+    pb.dtime = 0.125
+    assert pb._time_step_changed()
+    pb._dtime_prev = 0  # first increment
+    assert pb._time_step_changed()
 
 
 if __name__ == "__main__":
