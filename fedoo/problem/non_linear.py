@@ -869,6 +869,17 @@ class NonLinear(Problem):
             return xbc == 0
         return not np.any(xbc)
 
+    def _tangent_depends_on_dt(self):
+        """True if a weak form of the assembly has a dt-dependent tangent."""
+
+        def visit(assembly):
+            if hasattr(assembly, "list_assembly"):
+                return any(visit(child) for child in assembly.list_assembly)
+            weakform = getattr(assembly, "weakform", None)
+            return bool(getattr(weakform, "tangent_depends_on_dt", False))
+
+        return visit(self.assembly)
+
     def elastic_prediction(self, keep_tangent=False):
         """Solve the elastic prediction of a new increment.
 
@@ -888,7 +899,9 @@ class NonLinear(Problem):
             pass
         elif np.isscalar(self.get_A()) and self.get_A() == 0:
             self._update_a()
-        elif self.time_integrators and self.dtime != self._dtime_prev:
+        elif self.dtime != self._dtime_prev and (
+            self.time_integrators or self._tangent_depends_on_dt()
+        ):
             # A transient tangent carries the 1/(beta dt^2) inertia term, so
             # the matrix of the previous increment is wrong by (dt_prev/dt)^2
             # once the time step changed -- x16 after the standard x0.25 cut,
@@ -896,10 +909,13 @@ class NonLinear(Problem):
             # struggling. set_start/to_start have just re-assembled at the new
             # dt, so this only installs that matrix. NB: gated on an actual
             # integrator (the "compiled" flag is set even with none attached).
-            # Other dt-dependent tangents on a plain NonLinear -- the legacy
-            # ImplicitDynamic weak form, poromechanics, damping stabilization
-            # -- keep the previous behavior; covering them would need a
-            # `dt_dependent` property carried by the weak forms.
+            # A weak form used on a plain NonLinear declares the same need
+            # with `tangent_depends_on_dt` (poromechanics: alpha/dt coupling).
+            # There the stale matrix is not only a poor prediction: an
+            # increment accepted on its prediction never re-assembles it, and
+            # the fluid drains as if every increment lasted the old time step.
+            # The legacy ImplicitDynamic weak form and the damping
+            # stabilization do not declare it and keep the previous behavior.
             self._update_a()
 
         self._update_d(

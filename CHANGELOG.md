@@ -6,6 +6,17 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- Poromechanics: the prediction of an increment whose time step differs from
+  the previous one now uses the tangent of the new time step. The matrix of the
+  previous increment was reused, with its ``alpha / dt`` coupling and
+  ``(1 / M) / dt`` storage blocks, so an increment accepted on its prediction
+  (typically with the ``"Displacement"`` criterion while the load is held)
+  drained the fluid as if it lasted the previous time step. Weak forms declare
+  this with the new ``tangent_depends_on_dt`` attribute
+  (``tests/test_poromech_dt_change.py``).
+
 ## [1.2.0] - 2026-11-20
 
 ### Added

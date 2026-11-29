@@ -75,6 +75,12 @@ class WeakFormBase:
 
     __dic = {}
 
+    #: True if the tangent matrix of the weak form depends on the time step
+    #: (e.g. a rate term discretized as ``1 / dt``). The nonlinear solver then
+    #: refreshes the matrix used for the prediction of an increment whose time
+    #: step differs from the previous one.
+    tangent_depends_on_dt = False
+
     def __init__(self, name="", space=None):
         assert isinstance(name, str), "An name must be a string"
         self.__name = name
@@ -373,6 +379,11 @@ class WeakFormSum(WeakFormBase):
     def iter_leaf(self):
         """Iterate over the already flattened list of weakforms."""
         yield from self._list_weakform
+
+    @property
+    def tangent_depends_on_dt(self):
+        """True if the tangent of one of the weak forms depends on the time step."""
+        return any(wf.tangent_depends_on_dt for wf in self._list_weakform)
 
     def copy(self):
         """Return a recursive shallow copy of the weak-form sum."""
