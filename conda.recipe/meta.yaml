@@ -21,7 +21,7 @@ requirements:
     - numpy>=2
     - scipy
     - h5py
-    - pyvista>=0.42
+    - pyvista>=0.47
     - simcoon>=2.4
     # python-mumps works on every platform (unlike pypardiso, Intel-only),
     # which keeps the package noarch. The runtime solver selection prefers
