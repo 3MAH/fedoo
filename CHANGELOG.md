@@ -39,6 +39,20 @@ semantic versioning.
 - **``FE2`` wrote the macroscopic stress, tangent and energy in the arrays
   shared with the start state of the increment**, so a cancelled increment
   could not be restored. Each update now writes in new arrays.
+- `DataSet.plot` and the viewer now draw quadratic element edges through
+  their midside nodes by default. For volume meshes, extracting only the
+  exterior faces by default speeds up the edge overlay. `DataSet.plot` accepts
+  `edge_subdivision` to control edge refinement and `internal_edges=True` to
+  include edges inside the volume. Higher subdivisions refine the edge overlay
+  while the displayed faces stay piecewise linear.
+- Plotting now requires PyVista 0.47 or newer.
+- **Inertia with the updated Lagrangian formulation integrates the reference
+  mass.** The mass matrix was integrated on the updated mesh with the
+  reference density, so the mass followed the volume change (`det F`). The
+  density is now weighted by `dV0/dv`, also in `2Daxi` (reference radius). TL
+  and small strain dynamics are unchanged; UL dynamic results with a volume
+  change do change, and now match the total Lagrangian ones. The rotary
+  inertia of beams and shells is weighted in the same way.
 
 ## [1.2.0] - 2026-11-20
 
