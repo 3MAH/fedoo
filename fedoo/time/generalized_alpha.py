@@ -318,9 +318,7 @@ class GeneralizedAlpha(TimeIntegratorBase):
         # Newmark state stays on the user's stiffness assembly; the storage
         # assembly comes first so the state is updated before the stiffness.
         inertia._state_assembly = leaf
-        storage_assembly = Assembly(
-            inertia, leaf.mesh, elm_type, n_elm_gp=n_elm_gp
-        )
+        storage_assembly = Assembly(inertia, leaf.mesh, elm_type, n_elm_gp=n_elm_gp)
         static_terms = [term for term in terms if term is not inertia]
         if isinstance(compiled, GeneralizedAlphaWeakFormSum):
             leaf.weakform = GeneralizedAlphaWeakFormSum(static_terms)

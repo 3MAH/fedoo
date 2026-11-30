@@ -2,6 +2,8 @@
 fields for every element type and every number of Gauss points, including
 reduced integration where there are fewer Gauss points than nodes."""
 
+from math import factorial
+
 import numpy as np
 import pytest
 
@@ -55,6 +57,17 @@ def _element(elm_type, n_gp):
     if hasattr(elm, "geometry_elm"):
         elm = elm.geometry_elm
     return elm(n_gp)
+
+
+def test_six_point_triangle_rule_integrates_degree_four():
+    elm = _element("tri6", 6)
+    xi, eta = elm.xi_pg.T
+    for a in range(5):
+        for b in range(5 - a):
+            exact = factorial(a) * factorial(b) / factorial(a + b + 2)
+            np.testing.assert_allclose(
+                elm.w_pg @ (xi**a * eta**b), exact, rtol=0, atol=5e-15
+            )
 
 
 @pytest.mark.parametrize("elm_type, n_gp", CASES)

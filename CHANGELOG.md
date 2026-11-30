@@ -85,8 +85,10 @@ semantic versioning.
 - `StressEquilibrium` uses 1 Gauss point for `tri3` in plane models and for
   `tet4`, and 4 for `tet10`. Set `n_elm_gp` to override the stiffness rule.
   The standard element rules are unchanged.
-- `Inertia` uses the mesh element and its standard rule by default. Set
-  `assembly_options` on the inertia weak form to choose a different rule.
+- `Inertia` uses the mesh element and its standard rule by default. Combined
+  elements such as beams and shells retain their structural interpolation and
+  standard rule. Set `assembly_options` on the inertia weak form to choose
+  a different rule.
   Newmark and generalized-alpha assemble inertia separately when its element
   or quadrature differs from that of the stiffness.
 

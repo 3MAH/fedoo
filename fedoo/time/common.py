@@ -9,7 +9,11 @@ from fedoo.core.base import AssemblyBase
 from fedoo.core.matrix import as_global_csr
 from fedoo.core.time_evolution import normalize_time_evolution
 from fedoo.core.weakform import WeakFormBase, WeakFormSum
-from fedoo.lib_elements.element_list import get_default_n_gp
+from fedoo.lib_elements.element_list import (
+    CombinedElement,
+    get_default_n_gp,
+    get_element,
+)
 from fedoo.weakform.inertia import Inertia
 
 
@@ -57,7 +61,8 @@ def resolve_dissipation(weakform):
 def storage_integration(source, storage):
     """Return the ``(elm_type, n_elm_gp)`` used to assemble a storage term.
 
-    Inertia defaults to the mesh element and its standard rule. A storage
+    Inertia defaults to the mesh element and its standard rule. Combined
+    elements retain their structural interpolation for inertia. A storage
     weak form can override either choice in its assembly options.
 
     ``storage`` may be a sum: None is returned when its terms do not agree
@@ -70,7 +75,11 @@ def storage_integration(source, storage):
 def _storage_integration(source, storage):
     mesh = source.mesh
     options = storage.assembly_options
-    default_type = mesh.elm_type if isinstance(storage, Inertia) else source.elm_type
+    default_type = source.elm_type
+    if isinstance(storage, Inertia) and not isinstance(
+        get_element(source.elm_type), CombinedElement
+    ):
+        default_type = mesh.elm_type
     requested_type = options.get("elm_type", mesh.elm_type)
     elm_type = requested_type or default_type
     n_elm_gp = options.get("n_elm_gp", elm_type)
