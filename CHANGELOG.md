@@ -82,8 +82,9 @@ semantic versioning.
 
 ### Changed
 
-- `StressEquilibrium` uses 1 Gauss point for `tri3` in plane models and for
-  `tet4`, and 4 for `tet10`. Set `n_elm_gp` to override the stiffness rule.
+- `StressEquilibrium` uses 1 Gauss point for `tri3` and 3 for `tri6` in plane
+  models, 1 for `tet4`, and 4 for `tet10`. Set `n_elm_gp` to override the
+  stiffness rule.
   The standard element rules are unchanged.
 - `Inertia` uses the mesh element and its standard rule by default. Combined
   elements such as beams and shells retain their structural interpolation and
@@ -91,6 +92,9 @@ semantic versioning.
   a different rule.
   Newmark and generalized-alpha assemble inertia separately when its element
   or quadrature differs from that of the stiffness.
+- Backward Euler lets heat capacity use its own quadrature. Heat capacity
+  uses the standard element rule by default and honors an explicit override
+  in its `assembly_options`.
 
 - Plane stress with a UMAT (`2Dstress`, shell thickness points): the out-of-plane
   strain increment the material point solves (33, 13, 23) starts from the last solved

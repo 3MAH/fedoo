@@ -22,6 +22,222 @@ interpolation, for instance quadratic displacement and linear pressure
     elm.set_variable_interpolation("PorePressure", "hex8")
     # assembly = fd.Assembly.create(wf, mesh_hex20, elm_type="hex20lbb")
 
+.. _element-quadrature:
+
+Standard geometrical elements
+=============================
+
+These elements define the mesh geometry and the default field interpolation.
+The table lists the implemented positive values of ``n_elm_gp``. For standard
+finite elements, ``0`` selects nodal evaluation in APIs that support it.
+It is not an integration rule.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 13 22 43
+
+   * - Element name
+     - Default points
+     - Available points
+     - Purpose and associated weak form
+   * - ``lin2``
+     - 2
+     - 1, 2, 3, 4
+     - Linear line for one-dimensional domains and mesh edges.
+   * - ``lin3``
+     - 3
+     - 1, 2, 3, 4
+     - Quadratic line for one-dimensional domains and curved edges.
+   * - ``tri3``
+     - 3
+     - 1, 3, 4, 6, 7, 12
+     - Linear triangle for planar domains and surfaces.
+   * - ``tri6``
+     - 7
+     - 1, 3, 4, 6, 7, 12
+     - Quadratic triangle for planar domains and curved surfaces.
+   * - ``quad4``
+     - 4
+     - 1, 4, 9, 16
+     - Bilinear quadrilateral for planar domains and surfaces.
+   * - ``quad8``, ``quad9``
+     - 9
+     - 1, 4, 9, 16
+     - Quadratic quadrilaterals with serendipity and tensor-product interpolation,
+       respectively.
+   * - ``tet4``
+     - 4
+     - 1, 4, 5, 15
+     - Linear tetrahedron for solid domains.
+   * - ``tet10``
+     - 15
+     - 1, 4, 5, 15
+     - Quadratic tetrahedron for solid domains.
+   * - ``hex8``
+     - 8
+     - 1, 8, 14, 27
+     - Trilinear hexahedron for solid domains.
+   * - ``hex20``
+     - 27
+     - 1, 8, 14, 27
+     - Quadratic serendipity hexahedron for solid domains.
+   * - ``wed6``
+     - 6
+     - 1, 6, 8, 21
+     - Linear triangular prism for solid domains.
+   * - ``wed15``, ``wed18``
+     - 21
+     - 1, 6, 8, 21
+     - Quadratic triangular prisms with serendipity and tensor-product interpolation,
+       respectively.
+
+Specialized elements
+====================
+
+These elements prescribe a field interpolation or a formulation option.
+An element name in the rules column refers to the corresponding standard
+element's available point counts. In grouped rows, different defaults
+are given in the same order as the element names.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 13 22 43
+
+   * - Element name
+     - Default points
+     - Available points
+     - Purpose and associated weak form
+   * - ``lin2bubble``, ``lin3bubble``
+     - 2, 3
+     - ``lin2``, ``lin3``
+     - Line interpolation enriched with an internal bubble. The geometry uses the
+       corresponding standard line.
+   * - ``tri3bubble``
+     - 3
+     - ``tri3``
+     - Linear triangle enriched with an internal bubble. The geometry remains linear.
+   * - ``beam``
+     - 4
+     - ``lin2``
+     - Coupled displacement and rotation interpolation selected by ``BeamEquilibrium``
+       on a ``lin2`` mesh.
+   * - ``bernoullibeam``
+     - 4
+     - ``lin2``
+     - Euler–Bernoulli interpolation for ``BeamEquilibrium``.
+   * - ``beamfcq``
+     - 4
+     - ``lin2``
+     - Alternative coupled beam interpolation for ``BeamEquilibrium``.
+   * - ``ptri3``, ``ptri6``
+     - 3, 7
+     - ``tri3``, ``tri6``
+     - Standard triangular plate/shell interpolation for ``PlateEquilibriumFI``.
+   * - ``pquad4``, ``pquad8``, ``pquad9``
+     - 4, 9, 9
+     - ``quad4``, ``quad8``, ``quad9``
+     - Standard quadrilateral plate/shell interpolation for ``PlateEquilibriumFI``.
+   * - ``ptri3sri``, ``pquad4sri``
+     - 3, 4
+     - ``tri3``, ``quad4``
+     - Selective shear interpolation for ``PlateEquilibrium`` when chosen explicitly.
+   * - ``ptri3mitc``, ``pquad4mitc``
+     - 3, 4
+     - ``tri3``, ``quad4``
+     - MITC shear interpolation selected by ``PlateEquilibrium`` on linear triangles
+       and quadrilaterals.
+   * - ``ptri6mitc``, ``pquad8mitc``, ``pquad9mitc``
+     - 7, 9, 9
+     - ``tri6``, ``quad8``, ``quad9``
+     - Quadratic MITC plate/shell interpolation for ``PlateEquilibrium`` when chosen
+       explicitly.
+   * - ``spring``
+     - 1
+     - 1 fixed evaluation
+     - Two-node displacement jump for ``SpringEquilibrium`` or a point interface with
+       ``InterfaceForce``.
+   * - ``lin2interface``
+     - 2
+     - ``lin2``
+     - Paired line faces with displacement-jump interpolation for ``InterfaceForce``.
+   * - ``quad4interface``
+     - 4
+     - ``quad4``
+     - Paired quadrilateral faces with displacement-jump interpolation for
+       ``InterfaceForce``.
+   * - ``node``, ``parameter``
+     - 0
+     - 0
+     - Discrete operators with no Gauss integration. ``node`` selects nodal values and
+       ``parameter`` provides an identity operator.
+
+Internal variants and compatibility aliases
+===========================================
+
+For new models, select the standard element and configure the weak form or
+its quadrature. The weak forms select the internal variants as needed.
+The compatibility aliases remain available for existing input.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 13 22 43
+
+   * - Element name
+     - Default points
+     - Available points
+     - Purpose and associated weak form
+   * - ``tri3r``, ``quad4r``
+     - Mesh rule
+     - ``tri3``, ``quad4``
+     - Center interpolation used by ``ptri3sri`` and ``pquad4sri``. The classes
+       declare one point. An assembly uses the mesh rule unless a point count is
+       set.
+   * - ``hex8r``
+     - 1
+     - ``hex8``
+     - Center interpolation used by ``hex8sri``.
+   * - ``tet10r``, ``hex20r``
+     - 4, 14
+     - ``tet10``, ``hex20``
+     - Existing names for standard interpolation with a lower default. For new
+       models, use ``tet10`` or ``hex20`` with an explicit ``n_elm_gp``.
+   * - ``quad4hourglass``, ``hex8hourglass``
+     - 1 in the weak form
+     - 1 only
+     - ``HourglassStiffness`` terms in ``StressEquilibriumRI``.
+   * - ``quad4sri``, ``hex8sri``
+     - 4, 8
+     - ``quad4``, ``hex8``
+     - Center interpolation for the auxiliary volumetric operators of
+       ``StressEquilibrium`` with ``incompressibility='sri'`` or ``'fbar'``.
+   * - ``quad4md``, ``hex8md``, ``wed6md``
+     - 4, 8, 6
+     - Base rules with more than 1 point
+     - Constant mean-dilatation projection for ``StressEquilibrium``.
+   * - ``tri6md``, ``tet10md``
+     - 7, 15
+     - Base rules with more than 1 point
+     - Constant mean-dilatation projection for quadratic simplices in
+       ``StressEquilibrium``.
+   * - ``quad8md``, ``quad9md``
+     - 9
+     - Base rules with more than 3 points
+     - Linear mean-dilatation projection for ``StressEquilibrium``.
+   * - ``hex20md``, ``wed15md``, ``wed18md``
+     - 27, 21, 21
+     - Base rules with more than 4 points
+     - Linear mean-dilatation projection for ``StressEquilibrium``.
+
+These tables cover the built-in element names returned by ``get_all()``.
+Additional interpolation classes and variants generated at runtime are
+outside this list. Users can register additional combined elements.
+
+A weak form may override the standard default through ``assembly_options``.
+For example, ``StressEquilibrium`` uses one point for plane ``tri3`` and
+for ``tet4``, three for plane ``tri6``, and four for ``tet10``. Use
+``Assembly.create(..., n_elm_gp=...)`` to select an assembly rule explicitly.
+In transient analyses, the storage weak form can specify its own rule.
+
 .. autosummary::
    :toctree: generated/
    :template: custom-class-template.rst

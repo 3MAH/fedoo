@@ -32,6 +32,11 @@ class StressEquilibrium(WeakFormBase):
       * The consistent geometric stiffness is enabled automatically for
         finite-strain tangent conversion. Set ``geometric_stiffness``
         explicitly to override that default.
+      * The default stiffness quadrature uses one point for plane ``tri3``
+        and for ``tet4``, three for plane ``tri6``, and four for ``tet10``.
+        Axisymmetric triangles use the standard element rules. Override the
+        stiffness rule with ``n_elm_gp`` in ``Assembly.create`` or in
+        ``assembly_options``. Inertia has its own quadrature settings.
 
     Parameters
     ----------
@@ -67,7 +72,7 @@ class StressEquilibrium(WeakFormBase):
         the active ModelingSpace is considered.
     """
 
-    _simplex_quadrature = {"tri3": 1, "tet4": 1, "tet10": 4}
+    _simplex_quadrature = {"tri3": 1, "tri6": 3, "tet4": 1, "tet10": 4}
 
     def __init__(
         self,
@@ -84,7 +89,7 @@ class StressEquilibrium(WeakFormBase):
         WeakFormBase.__init__(self, name, space)
 
         for elm_type, n_elm_gp in self._simplex_quadrature.items():
-            if elm_type != "tri3" or not self.space.is_axisymmetric:
+            if elm_type not in ("tri3", "tri6") or not self.space.is_axisymmetric:
                 self.assembly_options.set("n_elm_gp", n_elm_gp, elm_type)
 
         self.space.new_variable("DispX")

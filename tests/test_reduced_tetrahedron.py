@@ -46,6 +46,23 @@ def test_simplex_quadrature_defaults(
     assert storage.assembly.n_elm_gp == mass_points
 
 
+@pytest.mark.parametrize("dimension, stiffness_points", [("2Dplane", 3), ("2Daxi", 7)])
+def test_tri6_defaults(dimension, stiffness_points):
+    fd.ModelingSpace(dimension)
+    mesh = fd.Mesh(
+        np.array([[1.0, 0.0], [2.0, 0.0], [1.0, 1.0]]),
+        np.array([[0, 1, 2]]),
+        "tri3",
+    )
+    mesh = fd.mesh.change_elm_type(mesh, "tri6")
+    material = fd.constitutivelaw.ElasticIsotrop(1e5, 0.3)
+    material.set_density(1000.0)
+    assembly = fd.Assembly.create(fd.weakform.StressEquilibrium(material), mesh)
+    assert assembly.n_elm_gp == stiffness_points
+    mass = build_storage_assembly(assembly, fd.time.SECOND_ORDER).assembly
+    assert (mass.elm_type, mass.n_elm_gp) == ("tri6", 7)
+
+
 def test_tet10_defaults():
     fd.ModelingSpace("3D")
     mesh = fd.mesh.change_elm_type(_tet4_mesh(), "tet10")

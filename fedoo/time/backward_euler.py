@@ -2,15 +2,54 @@ import copy
 
 import numpy as np
 
+from fedoo.core.assembly import Assembly
+from fedoo.core.assembly_sum import AssemblySum
 from fedoo.core.time_evolution import FIRST_ORDER
 from fedoo.core.weakform import WeakFormBase, WeakFormSum
 from fedoo.time.base import TimeIntegratorBase
+from fedoo.time.common import storage_integration
 
 
 class BackwardEuler(TimeIntegratorBase):
     """Backward-Euler integrator for first-order storage weakforms."""
 
     evolution = FIRST_ORDER
+
+    def _split_storage(self, leaf, compiled):
+        shared_rule = (leaf.elm_type, leaf.n_elm_gp)
+        shared_terms = []
+        separate_terms = {}
+        for term in compiled.iter_leaf():
+            if not isinstance(term, BackwardEulerStorageTerm):
+                shared_terms.append(term)
+                continue
+            rule = storage_integration(leaf, term.storage)
+            if rule is None:
+                raise NotImplementedError(
+                    "Storage terms with different quadratures must be provided "
+                    "by separate first-order weak forms."
+                )
+            if rule == shared_rule:
+                shared_terms.append(term)
+            else:
+                separate_terms.setdefault(rule, []).append(term)
+
+        if not separate_terms:
+            return None
+
+        assemblies = [
+            Assembly.create(
+                terms[0] if len(terms) == 1 else WeakFormSum(terms),
+                leaf.mesh,
+                elm_type,
+                n_elm_gp=n_elm_gp,
+            )
+            for (elm_type, n_elm_gp), terms in separate_terms.items()
+        ]
+        leaf.weakform = (
+            shared_terms[0] if len(shared_terms) == 1 else WeakFormSum(shared_terms)
+        )
+        return assemblies[0] if len(assemblies) == 1 else AssemblySum(assemblies)
 
     def _integrate_leaf(self, weakform):
         """Return a backward-Euler weakform sum when storage is declared."""

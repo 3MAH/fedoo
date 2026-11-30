@@ -112,7 +112,9 @@ class TimeIntegratorBase:
                     leaf._storage_assembly = storage
             # also re-attach the storage of a leaf compiled in another tree
             storage = getattr(leaf, "_storage_assembly", None)
-            if storage is not None and all(storage is not a for a in leaves):
+            if storage is not None and not all(
+                part in leaves for part in storage.iter_leaf()
+            ):
                 assembly = _insert_before(assembly, leaf, storage)
         return assembly
 

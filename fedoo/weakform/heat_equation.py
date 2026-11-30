@@ -11,6 +11,9 @@ class HeatEquation(WeakFormBase):
     This weakform defines the spatial conduction operator and declares
     :class:`HeatCapacity` as its storage term. The problem-level time
     integrator determines whether the analysis is steady or transient.
+    The built-in capacity is lumped by default. Set
+    ``get_storage().assembly_options["n_elm_gp"]`` to override its quadrature
+    independently of the conduction assembly when using Backward Euler.
 
     Parameters
     ----------
@@ -133,6 +136,8 @@ class HeatCapacity(WeakFormBase):
 
     This weakform only defines the capacity operator ``rho*c``. Time
     discretization is handled by problem-level time integrators.
+    Backward Euler uses the standard element quadrature for this term unless
+    ``assembly_options["n_elm_gp"]`` specifies another rule.
     """
 
     def __init__(self, thermal_constitutivelaw, name="", nlgeom=False, space=None):
