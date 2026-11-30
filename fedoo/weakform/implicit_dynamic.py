@@ -1,5 +1,8 @@
+from copy import deepcopy
+
 from fedoo.core.weakform import WeakFormBase, WeakFormSum
-from fedoo.time.base import warn_if_conditionally_stable, warn_if_reduced_mass
+from fedoo.lib_elements.element_list import get_default_n_gp
+from fedoo.time.base import warn_if_conditionally_stable
 from fedoo.weakform.inertia import Inertia
 from fedoo.weakform.stress_equilibrium import StressEquilibrium
 
@@ -22,7 +25,6 @@ class _NewmarkInertia(WeakFormBase):
         self.damping_coef = None  # for Rayleigh damping
 
     def initialize(self, assembly, pb):
-        warn_if_reduced_mass(assembly)
         assembly.sv_type["Velocity"] = "Node"
         assembly.sv_type["Acceleration"] = "Node"
         assembly.sv_type["_DeltaDisp"] = "Node"
@@ -254,6 +256,14 @@ class ImplicitDynamic(ImplicitDynamicSum):
                 nlgeom=nlgeom,
                 space=space,
             )
+        if type(stiffness_weakform) is StressEquilibrium:
+            stiffness_weakform = stiffness_weakform.copy()
+            options = deepcopy(stiffness_weakform.assembly_options)
+            stiffness_weakform.assembly_options = options
+            # This legacy formulation shares one quadrature for K and M.
+            for elm_type, reduced in stiffness_weakform._simplex_quadrature.items():
+                if options.get("n_elm_gp", elm_type) == reduced:
+                    options.set("n_elm_gp", get_default_n_gp(elm_type), elm_type)
         parent = type(stiffness_weakform)
 
         class NewmarkStiffness(_NewmarkStiffness, parent):

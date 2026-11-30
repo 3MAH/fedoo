@@ -9,12 +9,7 @@ from fedoo.core.base import AssemblyBase
 from fedoo.core.matrix import as_global_csr
 from fedoo.core.time_evolution import normalize_time_evolution
 from fedoo.core.weakform import WeakFormBase, WeakFormSum
-from fedoo.lib_elements.element_list import (
-    get_default_n_gp,
-    get_full_integration,
-    is_reduced_integration,
-)
-from fedoo.time.base import warn_if_reduced_mass
+from fedoo.lib_elements.element_list import get_default_n_gp
 from fedoo.weakform.inertia import Inertia
 
 
@@ -62,13 +57,8 @@ def resolve_dissipation(weakform):
 def storage_integration(source, storage):
     """Return the ``(elm_type, n_elm_gp)`` used to assemble a storage term.
 
-    A storage (mass) term does not follow a reduced stiffness: when the
-    assembly ``source`` is under-integrated (see
-    :py:func:`fedoo.lib_elements.is_reduced_integration`) the storage uses
-    the full integration given by
-    :py:func:`fedoo.lib_elements.get_full_integration`. ``elm_type`` and
-    ``n_elm_gp`` set in the ``assembly_options`` of a storage weak form are
-    used as given.
+    Inertia defaults to the mesh element and its standard rule. A storage
+    weak form can override either choice in its assembly options.
 
     ``storage`` may be a sum: None is returned when its terms do not agree
     on one integration.
@@ -80,24 +70,22 @@ def storage_integration(source, storage):
 def _storage_integration(source, storage):
     mesh = source.mesh
     options = storage.assembly_options
-    full_type, n_full = get_full_integration(source.elm_type, mesh)
+    default_type = mesh.elm_type if isinstance(storage, Inertia) else source.elm_type
     requested_type = options.get("elm_type", mesh.elm_type)
-    elm_type = requested_type or full_type
+    elm_type = requested_type or default_type
     n_elm_gp = options.get("n_elm_gp", elm_type)
     if requested_type is not None or n_elm_gp is not None:
         if n_elm_gp is None:
             n_elm_gp = get_default_n_gp(elm_type, mesh)
         return elm_type, n_elm_gp
-    if not is_reduced_integration(source.elm_type, source.n_elm_gp, mesh):
-        return source.elm_type, source.n_elm_gp
     # a density given at the gauss points of source cannot be moved
     density = np.asarray(getattr(storage, "density", 0.0))
     if density.ndim and density.shape[-1] == source.n_gauss_points != mesh.n_elements:
         return source.elm_type, source.n_elm_gp
-    return full_type, n_full
+    return elm_type, get_default_n_gp(elm_type, mesh)
 
 
-def build_storage_assembly(assembly, evolution, warn_reduced=True):
+def build_storage_assembly(assembly, evolution):
     """Build storage assemblies while retaining per-part damping metadata.
 
     Different Rayleigh coefficients are supported across leaf assemblies. A
@@ -146,17 +134,21 @@ def build_storage_assembly(assembly, evolution, warn_reduced=True):
                 "separate leaf assemblies. Combine those parts with AssemblySum."
             )
 
-        storage = storages[0] if len(storages) == 1 else WeakFormSum(storages)
-        integration = storage_integration(source, storage)
-        if integration is None:  # per-term options: let Assembly.create group
-            storage_assembly = Assembly.create(storage, source.mesh, source.elm_type)
-        else:
-            storage_assembly = Assembly.create(
-                storage, source.mesh, integration[0], n_elm_gp=integration[1]
+        by_rule = {}
+        for storage in storages:
+            for term in storage.iter_leaf():
+                rule = _storage_integration(source, term)
+                by_rule.setdefault(rule, []).append(term)
+        parts = [
+            Assembly.create(
+                terms[0] if len(terms) == 1 else WeakFormSum(terms),
+                source.mesh,
+                elm_type,
+                n_elm_gp=n_elm_gp,
             )
-        if warn_reduced:
-            for leaf in storage_assembly.iter_leaf():
-                warn_if_reduced_mass(leaf)
+            for (elm_type, n_elm_gp), terms in by_rule.items()
+        ]
+        storage_assembly = parts[0] if len(parts) == 1 else AssemblySum(parts)
         groups.append(
             StorageAssemblyGroup(
                 source_assembly=source,

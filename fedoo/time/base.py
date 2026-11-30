@@ -2,42 +2,13 @@
 
 import warnings
 
-import numpy as np
-
 from fedoo.core.assembly import Assembly
 from fedoo.core.assembly_sum import AssemblySum
 from fedoo.core.base import AssemblyBase
 from fedoo.core.time_evolution import normalize_time_evolution
 from fedoo.core.weakform import WeakFormSum
-from fedoo.lib_elements.element_list import is_reduced_integration
 
 _STAB_TOL = 1e-12
-
-
-def warn_if_reduced_mass(assembly):
-    """Warn when a consistent mass is assembled with a reduced integration.
-
-    With a variant using centroid interpolation (``"tet4r"``, ``"hex8r"``,
-    ...) or fewer Gauss points than the full rule of the element, the
-    :math:`N_i N_j` element mass is rank deficient. Nothing is reported when
-    a term of the assembly is lumped.
-
-    By default the mass does not follow a reduced stiffness (see
-    :py:func:`fedoo.time.common.storage_integration`): this only fires for a
-    reduced integration requested on the storage weak form itself, or where
-    stiffness and storage have to share one assembly.
-    """
-    if np.any(assembly.mat_lumping):
-        return
-    if is_reduced_integration(assembly.elm_type, assembly.n_elm_gp, assembly.mesh):
-        warnings.warn(
-            f"Consistent mass assembled with a reduced integration "
-            f"(elm_type={assembly.elm_type!r}, n_elm_gp={assembly.n_elm_gp}): "
-            "the element mass matrix is rank deficient. Use the full element "
-            "(e.g. 'tet4', 'tet10', 'hex8') with its default number of Gauss "
-            "points for the mass.",
-            stacklevel=3,
-        )
 
 
 def _insert_before(root, leaf, new):
@@ -58,7 +29,7 @@ def _insert_before(root, leaf, new):
                 children.insert(i, new)
                 new.associated_assembly_sum = node
                 if node._reload != "all":
-                    node._reload = [j + (j >= i) for j in node._reload] + [i]
+                    node._reload = [i] + [j + (j >= i) for j in node._reload]
                 return root
         stack.extend(children)
     return root

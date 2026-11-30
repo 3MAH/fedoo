@@ -67,6 +67,8 @@ class StressEquilibrium(WeakFormBase):
         the active ModelingSpace is considered.
     """
 
+    _simplex_quadrature = {"tri3": 1, "tet4": 1, "tet10": 4}
+
     def __init__(
         self,
         constitutivelaw,
@@ -80,6 +82,10 @@ class StressEquilibrium(WeakFormBase):
             constitutivelaw = ConstitutiveLaw[constitutivelaw]
 
         WeakFormBase.__init__(self, name, space)
+
+        for elm_type, n_elm_gp in self._simplex_quadrature.items():
+            if elm_type != "tri3" or not self.space.is_axisymmetric:
+                self.assembly_options.set("n_elm_gp", n_elm_gp, elm_type)
 
         self.space.new_variable("DispX")
         self.space.new_variable("DispY")

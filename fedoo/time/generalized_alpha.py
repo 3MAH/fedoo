@@ -10,7 +10,6 @@ from fedoo.core.weakform import WeakFormBase, WeakFormSum
 from fedoo.time.base import (
     TimeIntegratorBase,
     warn_if_conditionally_stable,
-    warn_if_reduced_mass,
 )
 from fedoo.time.common import (
     RayleighDamping,
@@ -305,21 +304,23 @@ class GeneralizedAlpha(TimeIntegratorBase):
         storage_terms = [
             term for term in terms if isinstance(term, GeneralizedAlphaStorageTerm)
         ]
-        integration = None
-        if len(storage_terms) == 1:
-            inertia = storage_terms[0]
-            integration = storage_integration(leaf, inertia.mass_wf)
-        if integration in (None, (leaf.elm_type, leaf.n_elm_gp)):
-            warn_if_reduced_mass(leaf)  # the mass stays with the stiffness
+        rules = [storage_integration(leaf, term.mass_wf) for term in storage_terms]
+        if all(rule == (leaf.elm_type, leaf.n_elm_gp) for rule in rules):
             return None
+        if len(storage_terms) != 1 or rules[0] is None:
+            raise NotImplementedError(
+                "Use separate assemblies for dynamic weak forms that need "
+                "different stiffness and inertia quadratures."
+            )
+        inertia = storage_terms[0]
+        elm_type, n_elm_gp = rules[0]
 
         # Newmark state stays on the user's stiffness assembly; the storage
         # assembly comes first so the state is updated before the stiffness.
         inertia._state_assembly = leaf
         storage_assembly = Assembly(
-            inertia, leaf.mesh, integration[0], n_elm_gp=integration[1]
+            inertia, leaf.mesh, elm_type, n_elm_gp=n_elm_gp
         )
-        warn_if_reduced_mass(storage_assembly)
         static_terms = [term for term in terms if term is not inertia]
         if isinstance(compiled, GeneralizedAlphaWeakFormSum):
             leaf.weakform = GeneralizedAlphaWeakFormSum(static_terms)

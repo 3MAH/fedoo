@@ -687,6 +687,9 @@ class PoroMomentumSimple(StressEquilibrium):
     space : ModelingSpace, optional
     """
 
+    # Retain the quadrature used by the coupled pressure terms.
+    _simplex_quadrature = {}
+
     def __init__(
         self,
         constitutivelaw,
