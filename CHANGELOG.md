@@ -8,6 +8,37 @@ semantic versioning.
 
 ### Changed
 
+- **``FE2`` accepts ``micro_nr_options``** for the microscopic Newton-Raphson
+  criterion, tolerance (default 0.05), and other existing solver settings.
+  The time of a microscopic problem now follows the macroscopic
+  time (it restarted from 0 at each update), and the outputs added to a
+  microscopic problem are written once per converged macroscopic increment
+  instead of at every Newton-Raphson iteration. A cell that does not converge
+  is cut by 4, down to 1e-6 of the macroscopic increment, before rejecting the
+  macroscopic trial. A positive-duration strain hold still advances the
+  microscopic material state. An extra rollback snapshot is allocated only
+  for a cell that commits an intermediate microscopic substep.
+
+### Fixed
+
+- **The ``FE2`` constitutive law advanced its microscopic problems at every
+  update.** Each update of the macroscopic problem (one per Newton-Raphson
+  iteration) solved the cells with ``nlsolve``, which commits their state, and
+  the next update applied the whole strain increment again on top of it: the
+  n-th update of an increment returned n times the stress of an elastic cell
+  (stresses and reactions twice too large on a linear problem, no convergence
+  with an elastoplastic cell). The cells now start every update from their
+  state at the beginning of the macroscopic increment and are committed only
+  when that increment has converged. On a clamped beam with a cell made of the
+  macroscopic solid, the single-scale solution is recovered to 1e-15, elastic
+  and elastoplastic.
+- **``FE2`` returned the elastic tangent of a cell that had yielded.** The
+  homogenized tangent was computed after the commit of the cell, which had
+  put the elastic matrix back for the next prediction. It is now computed from
+  the tangent matrix assembled at the converged state of the cell.
+- **``FE2`` wrote the macroscopic stress, tangent and energy in the arrays
+  shared with the start state of the increment**, so a cancelled increment
+  could not be restored. Each update now writes in new arrays.
 - `DataSet.plot` and the viewer now draw quadratic element edges through
   their midside nodes by default. For volume meshes, extracting only the
   exterior faces by default speeds up the edge overlay. `DataSet.plot` accepts
@@ -15,9 +46,6 @@ semantic versioning.
   include edges inside the volume. Higher subdivisions refine the edge overlay
   while the displayed faces stay piecewise linear.
 - Plotting now requires PyVista 0.47 or newer.
-- 
-### Fixed
-
 - **Inertia with the updated Lagrangian formulation integrates the reference
   mass.** The mass matrix was integrated on the updated mesh with the
   reference density, so the mass followed the volume change (`det F`). The
