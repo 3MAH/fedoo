@@ -8,35 +8,36 @@ interface weakform applies the factor consistently.
 import numpy as np
 
 
-def axi_volume_weight(assembly):
+def axi_volume_weight(assembly, *, reference=False):
     """Return ``2*pi*r`` evaluated at each Gauss point.
 
-    Reuses ``assembly.sv["_R_gausspoints"]`` when it has already been
-    populated by :class:`fedoo.weakform.StressEquilibrium` (which keeps
-    it refreshed at the current configuration in UL). Otherwise builds
-    the radial coordinate from the current mesh on the fly so that
-    standalone uses (e.g. an ``Inertia`` weakform without a companion
-    ``StressEquilibrium``) still get the correct weight.
+    Reuses the radius cached by :class:`fedoo.weakform.StressEquilibrium`
+    when available. Otherwise interpolates the radius from the mesh.
 
     Parameters
     ----------
     assembly : fedoo.Assembly
         The assembly the weakform integrates over. Must be associated
         with a 2Daxi ``ModelingSpace``.
+    reference : bool, default False
+        Use the reference radius instead of the current radius.
 
     Returns
     -------
     ndarray, shape (n_gauss_points,)
-        ``2*pi*r`` at every Gauss point of the current mesh.
+        ``2*pi*r`` at every Gauss point of the selected configuration.
     """
-    return (2 * np.pi) * axi_radius(assembly)
+    return (2 * np.pi) * axi_radius(assembly, reference=reference)
 
 
-def axi_radius(assembly):
+def axi_radius(assembly, *, reference=False):
     """Return the radius ``r`` at each Gauss point (see :func:`axi_volume_weight`)."""
-    rr = assembly.sv.get("_R_gausspoints")
+    rr = assembly.sv.get("_R0_gausspoints" if reference else "_R_gausspoints")
     if rr is None:
-        mesh = assembly.current.mesh
+        if reference:
+            mesh = getattr(assembly, "_reference_assembly", assembly).mesh
+        else:
+            mesh = assembly.current.mesh
         rr = mesh.convert_data(
             mesh.nodes[:, 0],
             "Node",
