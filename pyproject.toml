@@ -46,7 +46,7 @@ solver = [
 ]
 plot = [
     'matplotlib>=3.5',
-    'pyvista[io]',
+    'pyvista[io]>=0.47',
 ]
 test = [
     'pytest',
