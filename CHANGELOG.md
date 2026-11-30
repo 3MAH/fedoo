@@ -6,6 +6,16 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Changed
+
+- `DataSet.plot` and the viewer now draw quadratic element edges through
+  their midside nodes by default. For volume meshes, extracting only the
+  exterior faces by default speeds up the edge overlay. `DataSet.plot` accepts
+  `edge_subdivision` to control edge refinement and `internal_edges=True` to
+  include edges inside the volume. Higher subdivisions refine the edge overlay
+  while the displayed faces stay piecewise linear.
+- Plotting now requires PyVista 0.47 or newer.
+
 ## [1.2.0] - 2026-11-20
 
 ### Added
