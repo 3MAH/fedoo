@@ -2,7 +2,15 @@ import numpy as np
 
 from fedoo.core.weakform import WeakFormBase
 from fedoo.weakform._axi_utils import axi_volume_weight
-from fedoo.weakform._reference import reference_volume_weight
+
+
+def _weight_coefficient(assembly, coefficient, weight):
+    if np.isscalar(weight):
+        return coefficient
+    coefficient = np.asarray(coefficient)
+    if coefficient.size > 1:
+        coefficient = assembly.mesh.data_to_gausspoint(coefficient, assembly.n_elm_gp)
+    return coefficient * weight
 
 
 class Inertia(WeakFormBase):
@@ -13,7 +21,7 @@ class Inertia(WeakFormBase):
 
     Parameters
     ----------
-    density : scalar or arrays of gauss point values.
+    density : scalar or array of nodal, element, or Gauss-point values.
         Material density. For 1D meshes, this is physically a linear density
         (mass per unit of length) and for 2D meshes an area density (mass per
         unit of surface). It is the density of the reference configuration:
@@ -42,24 +50,11 @@ class Inertia(WeakFormBase):
         op_dU = self.space.op_disp()  # displacement increment (incremental formulation)
         op_dU_vir = [du.virtual if du != 0 else 0 for du in op_dU]
 
-        # mass of the reference configuration, also on the updated mesh (UL)
-        density = self.density * reference_volume_weight(assembly)
-        diff_op = sum([a * b * density for (a, b) in zip(op_dU_vir, op_dU)])
-
+        weight = assembly.get_reference_measure_ratio()
         if self.space.is_axisymmetric:
-            reference = getattr(assembly, "_reference_assembly", None)
-            if reference is None:
-                diff_op = diff_op * axi_volume_weight(assembly)
-            else:  # 2 pi R on the reference mesh
-                radius = reference.mesh.convert_data(
-                    reference.mesh.nodes[:, 0],
-                    "Node",
-                    "GaussPoint",
-                    n_elm_gp=assembly.n_elm_gp,
-                )
-                diff_op = diff_op * (2 * np.pi * radius)
-
-        return diff_op
+            weight = weight * axi_volume_weight(assembly, reference=True)
+        density = _weight_coefficient(assembly, self.density, weight)
+        return sum([a * b * density for (a, b) in zip(op_dU_vir, op_dU)])
 
 
 class RotaryInertia(WeakFormBase):
@@ -70,7 +65,7 @@ class RotaryInertia(WeakFormBase):
 
     Parameters
     ----------
-    rotary_inertia : list or scalar or arrays of gauss point values.
+    rotary_inertia : list, scalar, or array of nodal, element, or Gauss-point values.
         mass moment of inertia. For 1D meshes, the rotary inertia is understood
         per unit of length and for 2D meshes per unit of surface.
         If list, defines the inertia along each axis (generally using local
@@ -118,11 +113,11 @@ class RotaryInertia(WeakFormBase):
                 self.space.variable("RotZ"),
             ]
         op_rot_vir = [op.virtual if op != 0 else 0 for op in op_rot]
-        weight = reference_volume_weight(assembly)  # reference inertia in UL
+        weight = assembly.get_reference_measure_ratio()
 
         return sum(
             [
-                a * b * (inertia * weight)
+                a * b * _weight_coefficient(assembly, inertia, weight)
                 for (inertia, a, b) in zip(self.rotary_inertia, op_rot_vir, op_rot)
             ]
         )
