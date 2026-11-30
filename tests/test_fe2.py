@@ -178,6 +178,7 @@ def test_fe2_update_is_repeatable_and_keeps_the_start_state():
     for _ in range(3):  # as successive Newton-Raphson iterations
         fe2.update(macro_assembly, problem)
         stresses.append(macro_assembly.sv["Stress"].asarray()[:, 0].copy())
+        assert not fe2._macro_start_snapshots
 
     expected = fe2.list_assembly[0].weakform.constitutivelaw.get_elastic_matrix()
     np.testing.assert_allclose(stresses[0], expected @ strain, rtol=1e-8, atol=1e-8)
@@ -246,6 +247,7 @@ def test_fe2_micro_failure_cuts_the_macro_step_and_saves_only_accepted_times(
         assert micro.nr_parameters["tol"] == 1e-8
         span = micro.tmax - micro.t0
         attempts.append((span, micro.dtime))
+        assert (0 in fe2._macro_start_snapshots) == (micro.time > micro.t0)
         if span > 0.25:
             # Accept one provisional quarter step, then exhaust the retries.
             if micro.dtime != 0.25 or micro.time != micro.t0:
@@ -258,6 +260,7 @@ def test_fe2_micro_failure_cuts_the_macro_step_and_saves_only_accepted_times(
         restore()
         np.testing.assert_array_equal(micro.get_disp(), 0)
         np.testing.assert_array_equal(problem.get_disp(), 0)
+        assert not fe2._macro_start_snapshots
 
     monkeypatch.setattr(micro, "solve_time_increment", solve_trial)
     monkeypatch.setattr(
@@ -270,3 +273,4 @@ def test_fe2_micro_failure_cuts_the_macro_step_and_saves_only_accepted_times(
     assert (1.0, 0.25) in attempts
     assert (0.25, 0.0625) in attempts
     assert saved_times == [0.25, 0.5, 0.75, 1.0]
+    assert not fe2._macro_start_snapshots

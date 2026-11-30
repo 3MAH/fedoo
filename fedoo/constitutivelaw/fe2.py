@@ -27,7 +27,8 @@ class FE2(Mechanical3D):
     increment and is loaded up to the current macroscopic strain. The
     microscopic states are committed only when the macroscopic increment has
     converged. The homogenized tangent matrix is computed at the converged
-    microscopic state.
+    microscopic state. A cell keeps a separate copy of its macro increment
+    start state only when it needs to commit an intermediate micro substep.
 
     Parameters
     ----------
@@ -37,10 +38,13 @@ class FE2(Mechanical3D):
     name : str, optional
         Name of the constitutive law.
     micro_nr_options : mapping, optional
-        Options forwarded to each microscopic problem's
-        :meth:`~fedoo.problem.non_linear.NonLinear.set_nr_criterion`. FE²
-        defaults to ``tol=0.05`` and ``dt_increase_niter=0`` (once a substep
-        is cut, it is kept at the smaller size).
+        Pass the microscopic Newton settings together in a dictionary using
+        the keyword-only ``micro_nr_options`` argument. FE² unpacks the
+        dictionary into keyword arguments for each microscopic problem's
+        :meth:`~fedoo.problem.non_linear.NonLinear.set_nr_criterion`. Use
+        ``tol`` as the tolerance key inside the dictionary. FE² defaults to
+        ``tol=0.05`` and ``dt_increase_niter=0`` (once a substep is cut,
+        it is kept at the smaller size).
 
     Attributes
     ----------
@@ -58,6 +62,20 @@ class FE2(Mechanical3D):
 
     The outputs added to a microscopic problem are written once per converged
     macroscopic increment.
+
+    Examples
+    --------
+    Configure the microscopic convergence criterion, tolerance and iteration
+    limit together::
+
+        law = fedoo.constitutivelaw.FE2(
+            micro_assembly,
+            micro_nr_options={
+                "criterion": "Displacement",
+                "tol": 1e-8,
+                "max_subiter": 30,
+            },
+        )
     """
 
     def __init__(self, assemb, name="", *, micro_nr_options=None):
@@ -100,7 +118,7 @@ class FE2(Mechanical3D):
 
         self.list_problem = []
         self._strain_bc = [None] * nb_points  # strain condition of each cell
-        self._committed = [None] * nb_points  # state at the last macro commit
+        self._macro_start_snapshots = {}
         self._has_trial = False  # True if the cells hold an uncommitted trial
         self._list_volume = np.empty(nb_points)
         assembly.sv["TangentMatrix"] = np.empty((6, 6, nb_points))
@@ -146,9 +164,9 @@ class FE2(Mechanical3D):
     def set_start(self, assembly, pb):
         if self._has_trial:
             # the macroscopic increment has converged: commit the cells
-            for index, micro_problem in enumerate(self.list_problem):
+            for micro_problem in self.list_problem:
                 micro_problem.set_start(save_results=True)
-                self._committed[index] = self._save_state(index)
+            self._macro_start_snapshots.clear()
             self._has_trial = False
         if self.use_elastic_lt:
             assembly.sv["TangentMatrix"] = assembly.sv["ElasticMatrix"].copy()
@@ -156,7 +174,7 @@ class FE2(Mechanical3D):
     def to_start(self, assembly, pb):
         self._has_trial = False
         for index, micro_problem in enumerate(self.list_problem):
-            if self._committed[index] is not None:
+            if micro_problem._initialized:
                 micro_problem.time = pb.time
                 self._restore_state(index)
 
@@ -177,13 +195,13 @@ class FE2(Mechanical3D):
         if not micro_problem._initialized:
             micro_problem.initialize()
             micro_problem.set_start()
-            self._committed[index] = self._save_state(index)
             return
-        disp, list_sv = self._committed[index]
-        micro_problem._U = disp if np.isscalar(disp) else disp.copy()
-        for leaf, sv in zip(micro_problem.assembly.iter_leaf(), list_sv):
-            if sv is not None:
-                leaf.sv_start = sv.copy()
+        snapshot = self._macro_start_snapshots.pop(index, None)
+        if snapshot is not None:
+            micro_problem._U, list_sv = snapshot
+            for leaf, sv in zip(micro_problem.assembly.iter_leaf(), list_sv):
+                if sv is not None:
+                    leaf.sv_start = sv
         micro_problem.to_start()
 
     def _solve_micro_trial(self, index, span):
@@ -218,6 +236,9 @@ class FE2(Mechanical3D):
             if final_step:
                 micro.time = micro.tmax
                 return
+            # The first intermediate commit replaces the cell's rollback state.
+            if index not in self._macro_start_snapshots:
+                self._macro_start_snapshots[index] = self._save_state(index)
             micro.time += micro.dtime
             micro.set_start()
             if iterations <= grow_after:
