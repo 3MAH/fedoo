@@ -19,6 +19,17 @@ class HeatEquation(WeakFormBase):
     name: str, optional
         Name of the weak form. An empty name leaves it unregistered.
     nlgeom: bool (default = False)
+
+    Notes
+    -----
+    The heat capacity is row-sum lumped by default: the storage acts on the
+    nodal temperatures, in the tangent matrix and in the residual alike, which
+    keeps the temperatures within their physical bounds under a thermal shock
+    for linear elements. ``wf.storage.assembly_options["mat_lumping"] = False``
+    selects the consistent capacity, which undershoots when the time step is
+    below :math:`\\rho c h^2 / (6 k)` (``h`` being the element size). Elements
+    whose row sums are not all positive (``quad8``, ``hex20``, ``tri6``,
+    ``tet10``) use the consistent capacity, with a ``UserWarning``.
     """
 
     def __init__(self, thermal_constitutivelaw, name="", nlgeom=False, space=None):
@@ -170,6 +181,16 @@ class HeatCapacity(WeakFormBase):
 
     def get_storage_value(self, assembly, pb):
         return assembly.sv["Temp"]
+
+    def get_nodal_storage_value(self, assembly, pb):
+        """Nodal temperatures in the global DOF layout (0 before a solution)."""
+        if np.isscalar(pb.get_dof_solution()):
+            return 0
+        n_nodes = assembly.mesh.n_nodes
+        rank = self.space.variable_rank("Temp")
+        value = np.zeros(self.space.nvar * n_nodes)
+        value[rank * n_nodes : (rank + 1) * n_nodes] = pb.get_temp()
+        return value
 
     def get_weak_equation_for_value(self, assembly, pb, value):
         rho_c = self.constitutivelaw.density * self.constitutivelaw.specific_heat
