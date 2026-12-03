@@ -1,5 +1,4 @@
-"""WeakForm module.
-
+"""
 =============================================
 Weak Formulation (:mod:`fedoo.weakform`)
 =============================================
@@ -72,14 +71,14 @@ Default quadrature by weak form
 
 Most weak forms use the mesh element's standard rule. The table summarizes
 the exceptions and the defaults for time-dependent terms. For the standard
-rules and all available point counts, see :ref:`element-quadrature`.
+rules and all available integration-point counts, see :ref:`element-quadrature`.
 
 .. list-table::
    :header-rows: 1
    :widths: 25 40 35
 
    * - Weak form
-     - Default integration points
+     - Default integration-point count
      - Interpolation choice
    * - :py:class:`StressEquilibrium`
      - Plane ``tri3``: 1, plane ``tri6``: 3, ``tet4``: 1, ``tet10``: 4.
@@ -88,7 +87,7 @@ rules and all available point counts, see :ref:`element-quadrature`.
        The ``incompressibility`` option selects the mean-dilatation or
        center-interpolation variant when available.
    * - :py:class:`StressEquilibriumRI`
-     - One point each for stiffness and hourglass stabilization on
+     - One Gauss point each for stiffness and hourglass stabilization on
        ``quad4`` and ``hex8``.
      - Uses the standard displacement interpolation for stiffness and
        selects a separate hourglass element for stabilization.
@@ -104,7 +103,7 @@ rules and all available point counts, see :ref:`element-quadrature`.
      - Both use the mesh interpolation by default. ``HeatEquation``
        requests lumped capacity.
    * - :py:class:`BeamEquilibrium`
-     - Four points.
+     - Four Gauss points.
      - Selects ``beam`` on a ``lin2`` mesh. Select ``bernoullibeam`` or
        ``beamfcq`` explicitly to use an alternative beam interpolation.
    * - :py:class:`PlateEquilibrium` and :py:class:`PlateEquilibriumFI`

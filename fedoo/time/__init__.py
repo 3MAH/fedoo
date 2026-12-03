@@ -1,5 +1,4 @@
-r"""Problem-level time integration helpers.
-
+r"""
 =====================================
 Time Integration (:mod:`fedoo.time`)
 =====================================
@@ -37,8 +36,8 @@ Set ``n_elm_gp`` on the spatial assembly or in the spatial weak form's
 ``assembly_options``. Set the storage rule in the storage weak form's own
 ``assembly_options``.
 
-For transient conduction on a ``tri6`` mesh, this example uses three points for
-conduction and six for heat capacity:
+For transient conduction on a ``tri6`` mesh, this example uses three Gauss
+points for conduction and six for heat capacity:
 
 .. code-block:: python
 
@@ -49,13 +48,14 @@ conduction and six for heat capacity:
    pb.set_time_integrator(fd.time.FIRST_ORDER, fd.time.BackwardEuler())
 
 Without the capacity override, Backward Euler uses the standard element rule
-(seven points for ``tri6``). ``HeatEquation`` requests lumped capacity by default.
-The matrix lumping option is independent of the choice of quadrature.
+(seven Gauss points for ``tri6``). ``HeatEquation`` requests lumped capacity
+by default. The matrix lumping option is independent of the choice of
+quadrature.
 
 For mechanical dynamics, pass an ``Inertia`` weak form to
 ``StressEquilibrium.set_inertia()`` to override the mass rule. With the
-defaults, plane ``tri6`` uses three points for stiffness and seven for inertia,
-and ``tet10`` uses four for stiffness and fifteen for inertia.
+defaults, plane ``tri6`` uses three Gauss points for stiffness and seven for
+inertia, and ``tet10`` uses four for stiffness and fifteen for inertia.
 
 Backward Euler, Newmark, and generalized-alpha share an assembly when its
 element and quadrature match. If the rules differ, the integrator assembles

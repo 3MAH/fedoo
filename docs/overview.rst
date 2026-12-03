@@ -6,9 +6,9 @@ About
 
 .. image:: _static/fedoo_logos.png
 
-Fedoo is an open-source finite element library written in Python. It is focused
-on solid and structural mechanics, with additional support for thermal
-problems. Its script-based interface gives direct access to meshes, elements,
+Fedoo is an open-source finite element library written in Python for solid
+and structural mechanics, heat transfer, and poromechanics. Its script-based
+interface gives direct access to meshes, elements,
 constitutive laws, weak forms, assemblies, and solution procedures, making it
 suitable for research, teaching, and the development of custom numerical
 models.
@@ -24,8 +24,9 @@ for geometry and mesh generation.
 Main features
 -------------
 
-* **Static and transient analyses:** linear and nonlinear solution procedures,
-  implicit and explicit time integration, and thermal analyses.
+* **Analysis procedures:** linear and nonlinear static analysis, implicit and
+  explicit dynamics, modal analysis, linear buckling, and steady and transient
+  heat transfer.
 * **Mechanical models:** small and finite strain formulations, elasticity,
   plasticity, hyperelasticity, cohesive laws, beams, shells, solids, and rigid
   bodies.
@@ -33,11 +34,12 @@ Main features
   families, reduced integration, and multi-mesh models.
 * **Constraints and interactions:** periodic boundary conditions, multi-point
   constraints, mean-value and mean-motion constraints, and 2D/3D contact.
-* **Homogenization:** tools for periodic and non-periodic boundary conditions
-  and extraction of homogenized quantities.
-* **Input and output:** many standard mesh formats can be imported and exported
-  through meshlane (or MeshIO). Results can be stored in Fedoo's FDH5 format,
-  which is based on HDF5 and designed for fast reading and writing from Fedoo.
+* **Heterogeneous and porous materials:** homogenization with periodic and
+  non-periodic boundary conditions, FE² multiscale modeling, and coupled
+  deformation and Darcy flow. See :doc:`specialized_models`.
+* **Input and output:** mesh readers for common formats, with optional
+  meshlane or meshio support. Simulation results can be saved in Fedoo's
+  HDF5-based FDH5 format.
 * **Graphical results viewer:** an integrated graphical interface based on
   PyVista provides interactive visualization and inspection of computed
   fields.

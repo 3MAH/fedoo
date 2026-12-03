@@ -37,9 +37,14 @@ master_doc = "index"
 with open(
     os.path.join(os.path.dirname(__file__), "..", "pyproject.toml"), "rb"
 ) as file:
-    release = tomllib.load(file)["project"]["version"]
+    project_metadata = tomllib.load(file)["project"]
 
+release = project_metadata["version"]
 version = release
+python_requirement = project_metadata["requires-python"]
+core_requirements = ", ".join(
+    f"``{requirement}``" for requirement in project_metadata["dependencies"]
+)
 documentation_state = os.environ.get("FEDOO_DOC_STATE", "dev").lower()
 if documentation_state not in {"beta", "stable", "dev"}:
     raise ValueError(
@@ -50,6 +55,8 @@ if documentation_state not in {"beta", "stable", "dev"}:
 rst_epilog = f"""
 .. |fedoo_version| replace:: {release}
 .. |documentation_state| replace:: {documentation_state}
+.. |python_requirement| replace:: ``{python_requirement}``
+.. |core_requirements| replace:: {core_requirements}
 """
 
 # -- General configuration ---------------------------------------------------

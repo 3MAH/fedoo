@@ -1,5 +1,4 @@
-"""Element library.
-
+"""
 =============================================
 Element library (:mod:`fedoo.lib_elements`)
 =============================================
@@ -28,8 +27,8 @@ Standard geometrical elements
 =============================
 
 These elements define the mesh geometry and the default field interpolation.
-The table lists the implemented positive values of ``n_elm_gp``. For standard
-finite elements, ``0`` selects nodal evaluation in APIs that support it.
+The table lists the supported numbers of Gauss points (``n_elm_gp``). For
+standard finite elements, ``0`` selects nodal evaluation in APIs that support it.
 It is not an integration rule.
 
 .. list-table::
@@ -37,8 +36,8 @@ It is not an integration rule.
    :widths: 22 13 22 43
 
    * - Element name
-     - Default points
-     - Available points
+     - Default integration-point count
+     - Available integration-point counts
      - Purpose and associated weak form
    * - ``lin2``
      - 2
@@ -96,7 +95,7 @@ Specialized elements
 
 These elements prescribe a field interpolation or a formulation option.
 An element name in the rules column refers to the corresponding standard
-element's available point counts. In grouped rows, different defaults
+element's available integration-point counts. In grouped rows, different defaults
 are given in the same order as the element names.
 
 .. list-table::
@@ -104,8 +103,8 @@ are given in the same order as the element names.
    :widths: 22 13 22 43
 
    * - Element name
-     - Default points
-     - Available points
+     - Default integration-point count
+     - Available integration-point counts
      - Purpose and associated weak form
    * - ``lin2bubble``, ``lin3bubble``
      - 2, 3
@@ -183,14 +182,14 @@ The compatibility aliases remain available for existing input.
    :widths: 22 13 22 43
 
    * - Element name
-     - Default points
-     - Available points
+     - Default integration-point count
+     - Available integration-point counts
      - Purpose and associated weak form
    * - ``tri3r``, ``quad4r``
      - Mesh rule
      - ``tri3``, ``quad4``
      - Center interpolation used by ``ptri3sri`` and ``pquad4sri``. The classes
-       declare one point. An assembly uses the mesh rule unless a point count is
+       declare one Gauss point. An assembly uses the mesh rule unless a count is
        set.
    * - ``hex8r``
      - 1
@@ -212,20 +211,20 @@ The compatibility aliases remain available for existing input.
        ``StressEquilibrium`` with ``incompressibility='sri'`` or ``'fbar'``.
    * - ``quad4md``, ``hex8md``, ``wed6md``
      - 4, 8, 6
-     - Base rules with more than 1 point
+     - Base rules with more than 1 Gauss point
      - Constant mean-dilatation projection for ``StressEquilibrium``.
    * - ``tri6md``, ``tet10md``
      - 7, 15
-     - Base rules with more than 1 point
+     - Base rules with more than 1 Gauss point
      - Constant mean-dilatation projection for quadratic simplices in
        ``StressEquilibrium``.
    * - ``quad8md``, ``quad9md``
      - 9
-     - Base rules with more than 3 points
+     - Base rules with more than 3 Gauss points
      - Linear mean-dilatation projection for ``StressEquilibrium``.
    * - ``hex20md``, ``wed15md``, ``wed18md``
      - 27, 21, 21
-     - Base rules with more than 4 points
+     - Base rules with more than 4 Gauss points
      - Linear mean-dilatation projection for ``StressEquilibrium``.
 
 These tables cover the built-in element names returned by ``get_all()``.
@@ -233,8 +232,8 @@ Additional interpolation classes and variants generated at runtime are
 outside this list. Users can register additional combined elements.
 
 A weak form may override the standard default through ``assembly_options``.
-For example, ``StressEquilibrium`` uses one point for plane ``tri3`` and
-for ``tet4``, three for plane ``tri6``, and four for ``tet10``. Use
+For example, ``StressEquilibrium`` uses one Gauss point for plane ``tri3``
+and for ``tet4``, three for plane ``tri6``, and four for ``tet10``. Use
 ``Assembly.create(..., n_elm_gp=...)`` to select an assembly rule explicitly.
 In transient analyses, the storage weak form can specify its own rule.
 
