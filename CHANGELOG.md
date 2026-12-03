@@ -30,6 +30,12 @@ semantic versioning.
   consistent capacity with a ``UserWarning``: a row-sum lumped capacity is
   unstable there. Results of transient thermal analyses change by the
   difference between the two capacities.
+- **``NonLinear.nlsolve`` no longer stops early on a very short analysis.**
+  The end-of-analysis tolerance ``err_num`` (1e-8) was an absolute time: with
+  ``tmax`` near 1e-8 the last increments were skipped without any message
+  (``tmax=2e-8`` stopped at 1e-8 with half of the load, ``tmax=1e-8`` solved
+  nothing). The tolerance is now relative to the simulated time span; results
+  for usual durations are unchanged.
 
 ### Changed
 
