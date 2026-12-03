@@ -6,8 +6,30 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- ``Assembly.lumped_operator_apply`` applies the row-sum lumped matrix of a
+  bilinear operator to a nodal vector, and a weak form can return a nodal
+  internal vector through ``get_nodal_vector``: a lumped storage term has a
+  residual that matches its matrix.
+
 ### Fixed
 
+- **Transient ``HeatEquation``: the lumped capacity is now lumped in the
+  residual too.** The capacity matrix was row-sum lumped while the storage
+  residual was integrated at the Gauss points, so the matrix was not the
+  derivative of the residual (off by 90 % at a small time step): a linear
+  transient step needed many Newton iterations, failed to converge below a
+  mesh Fourier number ``k dt / (rho c h^2)`` of about 0.25, and converged to
+  the consistent-capacity solution, with its undershoot under a thermal shock
+  (28 % of the jump on ``quad4``/``hex8``). The storage now acts on the nodal
+  temperatures in both: one Newton iteration, and no undershoot at any time
+  step on linear elements. ``mat_lumping=False`` on the storage gives the
+  consistent capacity, matrix and residual. Elements whose row sums are not
+  all positive (``quad8``, ``hex20``, ``tri6``, ``tet10``) fall back to the
+  consistent capacity with a ``UserWarning``: a row-sum lumped capacity is
+  unstable there. Results of transient thermal analyses change by the
+  difference between the two capacities.
 - **``NonLinear.nlsolve`` no longer stops early on a very short analysis.**
   The end-of-analysis tolerance ``err_num`` (1e-8) was an absolute time: with
   ``tmax`` near 1e-8 the last increments were skipped without any message
