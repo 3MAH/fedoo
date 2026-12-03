@@ -14,8 +14,8 @@ dependencies:
   # - scikit-umfpack # [(not x86) and (not x86_64)]
   - vtk>=9.2
   - pypandoc
-  - pyvista>=0.42
-  - simcoon>=2.3
+  - pyvista>=0.47
+  - simcoon>=2.4
   - gmsh
   - python-gmsh
   - pytest

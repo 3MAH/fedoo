@@ -8,6 +8,75 @@ semantic versioning.
 
 ### Added
 
+- Six-point triangle quadrature, exact through polynomial degree four.
+  Select it with `n_elm_gp=6`. The standard TRI6 rule remains at seven points.
+- Element and weak-form reference tables list available quadrature rules,
+  default point counts, and specialized interpolation choices.
+
+### Changed
+
+- `StressEquilibrium` uses 1 Gauss point for `tri3` and 3 for `tri6` in plane
+  models, 1 for `tet4`, and 4 for `tet10`. Set `n_elm_gp` to override the
+  stiffness rule. The standard element rules are unchanged.
+- `Inertia` uses the mesh element and its standard rule by default. Combined
+  elements such as beams and shells retain their structural interpolation and
+  standard rule. Set `assembly_options` on the inertia weak form to choose
+  a different rule.
+  Newmark and generalized-alpha assemble inertia separately when its element
+  or quadrature differs from that of the stiffness.
+- Backward Euler lets heat capacity use its own quadrature. Heat capacity
+  uses the standard element rule by default and honors an explicit override
+  in its `assembly_options`.
+- **``FE2`` accepts ``micro_nr_options``** for the microscopic Newton-Raphson
+  criterion, tolerance (default 0.05), and other existing solver settings.
+  The time of a microscopic problem now follows the macroscopic
+  time (it restarted from 0 at each update), and the outputs added to a
+  microscopic problem are written once per converged macroscopic increment
+  instead of at every Newton-Raphson iteration. A cell that does not converge
+  is cut by 4, down to 1e-6 of the macroscopic increment, before rejecting the
+  macroscopic trial. A positive-duration strain hold still advances the
+  microscopic material state. An extra rollback snapshot is allocated only
+  for a cell that commits an intermediate microscopic substep.
+
+### Fixed
+
+- **The ``FE2`` constitutive law advanced its microscopic problems at every
+  update.** Each update of the macroscopic problem (one per Newton-Raphson
+  iteration) solved the cells with ``nlsolve``, which commits their state, and
+  the next update applied the whole strain increment again on top of it: the
+  n-th update of an increment returned n times the stress of an elastic cell
+  (stresses and reactions twice too large on a linear problem, no convergence
+  with an elastoplastic cell). The cells now start every update from their
+  state at the beginning of the macroscopic increment and are committed only
+  when that increment has converged. On a clamped beam with a cell made of the
+  macroscopic solid, the single-scale solution is recovered to 1e-15, elastic
+  and elastoplastic.
+- **``FE2`` returned the elastic tangent of a cell that had yielded.** The
+  homogenized tangent was computed after the commit of the cell, which had
+  put the elastic matrix back for the next prediction. It is now computed from
+  the tangent matrix assembled at the converged state of the cell.
+- **``FE2`` wrote the macroscopic stress, tangent and energy in the arrays
+  shared with the start state of the increment**, so a cancelled increment
+  could not be restored. Each update now writes in new arrays.
+- `DataSet.plot` and the viewer now draw quadratic element edges through
+  their midside nodes by default. For volume meshes, extracting only the
+  exterior faces by default speeds up the edge overlay. `DataSet.plot` accepts
+  `edge_subdivision` to control edge refinement and `internal_edges=True` to
+  include edges inside the volume. Higher subdivisions refine the edge overlay
+  while the displayed faces stay piecewise linear.
+- Plotting now requires PyVista 0.47 or newer.
+- **Inertia with the updated Lagrangian formulation integrates the reference
+  mass.** The mass matrix was integrated on the updated mesh with the
+  reference density, so the mass followed the volume change (`det F`). The
+  density is now weighted by `dV0/dv`, also in `2Daxi` (reference radius). TL
+  and small strain dynamics are unchanged; UL dynamic results with a volume
+  change do change, and now match the total Lagrangian ones. The rotary
+  inertia of beams and shells is weighted in the same way.
+
+## [1.2.0] - 2026-11-20
+
+### Added
+
 - Tests of the simcoon ``integrator`` and ``ncp`` options through an assembly
   (``tests/test_simcoon_integrator_options.py``): the closest point lands on the
   cutting-plane state, ``ncp="min"`` runs under both integrators, a law without a
@@ -18,16 +87,20 @@ semantic versioning.
   and statev layout is the plain name's, the full name goes to ``sim.umat``.
   ``test_finite_strain_tangent_consistency`` asks ``ZENER_closed`` (not ``ZENER``,
   served by the modular engine since simcoon 2.4) to refuse the total formulation.
-- Independent local-frame overlays in DataSet.plot via local_frame and
-  one-based local_frame_axis, with size, density, placement and legend controls.
+- Independent local-frame overlays in `DataSet.plot` via `show_local_frame`,
+  with frame selection through `set_current_local_frame`, one-based axis
+  selection through `local_frame_axis`, and density, placement and legend
+  controls through `local_frame_options`. `show_local_frame` accepts a boolean
+  or a size expressed as a percentage of the mesh bounding-box diagonal.
   The viewer uses the same plotting implementation, including mixed-mesh
   visibility. Frame matrix components remain available as ordinary scalar plots
   for matrix, quaternion and rotation-vector inputs.
 - Metadata-driven local-frame fields for arbitrary names (`type: local_frame`),
   with automatic tagging of shell/beam outputs and explicitly requested
   MaterialLocalFrame output for supported mechanical constitutive laws.
-- Rotation-vector FDH5 encoding (`local_frame="rotvec"`, radians), plus shape
-  inference for tagged matrix/quaternion/rotvec inputs. Files record encoding
+- Rotation-vector FDH5 encoding (`fdh5_options={"local_frame": "rotvec"}`,
+  radians), plus shape inference for tagged matrix/quaternion/rotvec inputs.
+  Files record encoding
   explicitly and restore ordinary matrices on reading.
 - Public local frames in the viewer field list with Whole frame / Local 1/2/3
   components, and a frame-field selector for overlays including private frames.
@@ -36,7 +109,7 @@ semantic versioning.
   compression, floating-point precision, lossless integer packing and local-frame encoding.
 - Compact quaternion local frames with repeated Gauss-point frames stored once
   per element, transparent matrix reconstruction, and coloured basis-vector
-  display with axis, placement, size and density controls in Options > Plot.
+  display with axis, placement, size and density controls in Options > Local frames.
 - Expandable vector/tensor fields in the Object inspector, with direct component
   selection using the same labels and invariants as the viewer field controls.
 - Viewer node-set management, conversion between node and element sets, and
@@ -54,9 +127,9 @@ semantic versioning.
   workspace Problems without solving. Live Problems support boundary-condition
   inspection and editing; stored modal/buckling modes use the iteration controls.
   FDH5 export is a snapshot of the selected state or mode, not a solver restart.
-- Optional lossless Zstandard compression for FDH5 through `compressed="zstd"`
-  or `CompressionConfig`, and a `fedoo[zstd]` dependency group. The viewer's
-  Save as dialog offers uncompressed, gzip and Zstandard output with level
+- Optional lossless Zstandard compression for FDH5 through
+  `fdh5_options={"compression": "zstd"}`, and a `fedoo[zstd]` dependency group.
+  The viewer's Save as dialog offers uncompressed, gzip and Zstandard output with level
   selection; Zstandard readers and writers require `hdf5plugin`.
 - Optional current-time annotation under Options > Plot, disabled by default.
 - Automatic consistent tangents with `consistent_tangent=None` for supported
@@ -69,32 +142,45 @@ semantic versioning.
   (positive integer, default 4) to control stagnation-based early rejection
   independently of the tangent-switch and adaptive-stiffness thresholds.
 - FDH5 compression selection through `add_output` and `DataSet.to_fdh5`:
-  `True` uses gzip level 4, `False` disables compression, and integers 0-9
-  select the gzip level. Invalid settings and conflicting settings for
-  registrations sharing an output file are rejected. Appending preserves
+  `fdh5_options` selects the codec and `compression_level` (0-9 for gzip).
+  `compressed=None` uses the configured storage defaults; `False` disables
+  compression, while `True` uses the configured codec or falls back to gzip
+  level 4 if compression is disabled in those defaults. Invalid settings and
+  conflicting settings for registrations sharing an output file are rejected. Appending preserves
   existing datasets and applies the selected compression to new datasets.
 - `Simcoon` and `Simcoon.from_modular` accept the keyword-only options `ncp`
   (`"fischer_burmeister"` default, or `"min"`) and `integrator`
-  (`"cutting_plane"` default, or `"closest_point"`), forwarded to
-  `simcoon.umat` and also available as attributes. `tangent_mode` now defaults
-  to `None`: `1` (continuum) as before, or `2` with
+  (`None` by default, or `"default"`, `"cutting_plane"`, `"closest_point"`).
+  Both are available as attributes; `None` omits the integrator argument to
+  `simcoon.umat`, preserving Simcoon's default, while explicit choices are
+  forwarded. `tangent_mode` now defaults to `None`: `1` (continuum) as before, or `2` with
   `integrator="closest_point"`, which only returns its algorithmic operator.
+- `BeamNonLinear`: nonlinear multifiber beam section. A private copy of a
+  3D material law (e.g. a Simcoon plasticity law) is evaluated under uniaxial
+  stress at fiber points of a rectangular, circular or pipe section, and the
+  normal force, bending moments and their full section tangent are integrated
+  from the fibers. Transverse shear and torsion remain elastic. Works with
+  `BeamEquilibrium` in 2D and 3D, small strain or corotational `nlgeom`,
+  including `consistent_tangent=True`. Saved `Stress` fields are the fiber
+  stresses (`recovery="stored_only"`). A custom section that defines
+  `section_bounds` is accepted with explicit `fibers`; a section given by
+  its properties only (`BeamProperties`) is refused. The `fibers` argument
+  takes explicit `(y, z, weights)` arrays. By default, the beam uses the
+  section's `fiber_quadrature()` method, which also accepts section-specific
+  resolution options for the built-in shapes.
+- `BeamMesh` computes the area and centroidal bending moments of inertia
+  from a 2D section mesh, with optional principal-axis alignment through
+  `rotate_mesh=True`. `BeamNonLinear` can use its Gauss points and weights as
+  fibers. The torsion constant and shear factor are supplied separately.
+- `"1Dstress"` (uniaxial stress) reduced state for mechanical laws, next to
+  `"2Dstress"`: `Mechanical3D.get_H_condensed` statically condenses a 3D
+  tangent onto any set of Voigt components; native elastic laws and UMAT laws
+  (`ndi=1`) support it.
+- `MechanicalUMAT(..., reduced_states=(...))`: a UMAT callback declares the
+  reduced stress states (`"2Dstress"`, `"1Dstress"`) it enforces itself,
+  returning a stress whose out-of-state components are zero.
 
 ### Changed
-
-- `StressEquilibrium` uses 1 Gauss point for `tri3` and 3 for `tri6` in plane
-  models, 1 for `tet4`, and 4 for `tet10`. Set `n_elm_gp` to override the
-  stiffness rule.
-  The standard element rules are unchanged.
-- `Inertia` uses the mesh element and its standard rule by default. Combined
-  elements such as beams and shells retain their structural interpolation and
-  standard rule. Set `assembly_options` on the inertia weak form to choose
-  a different rule.
-  Newmark and generalized-alpha assemble inertia separately when its element
-  or quadrature differs from that of the stiffness.
-- Backward Euler lets heat capacity use its own quadrature. Heat capacity
-  uses the standard element rule by default and honors an explicit override
-  in its `assembly_options`.
 
 - Plane stress with a UMAT (`2Dstress`, shell thickness points): the out-of-plane
   strain increment the material point solves (33, 13, 23) starts from the last solved
@@ -102,9 +188,6 @@ semantic versioning.
   the time step, instead of zero. Fewer law evaluations per point (plane-stress plate,
   EPICP / EPCHA: -13 % / -20 % on the whole run); results move within the tolerance
   of the material-point Newton (1e-10).
-- Simplify DataSet frame display to set_current_local_frame, show_local_frame
-  (boolean or mesh-size percentage), local_frame_axis and local_frame_options
-  (max_frames, gauss_points, legend). The viewer uses the same API.
 - Automatic geometric frames for shells in 3D and lines in 2D/3D when no saved
   frame is available; 2D spaces display two axes. DataSet show_normals uses
   geometric last axes and percentage sizing. Mesh quick-view methods are unchanged.
@@ -120,9 +203,8 @@ semantic versioning.
 - FDH5 result fields now default to float32 storage; coordinates, scalar outputs
   and metadata preserve precision. Use float_dtype=None to preserve result precision.
   Integer packing defaults to a 32-bit minimum and preserves signedness.
-- Released boolean compressed arguments remain supported; unpublished codec/level
-  shortcuts move to fdh5_options. Explicit True falls back to gzip 4 when the
-  configured codec is None. Existing matrix-frame files remain readable.
+- Boolean `compressed` arguments remain supported; codec and level selection
+  use `fdh5_options`. Existing matrix-frame files remain readable.
 - The Object inspector is visible by default and docks only on the left or
   right of a separate result-view
   area, so arranging views does not reposition it. It starts at minimum width;
@@ -136,10 +218,10 @@ semantic versioning.
 - The Object inspector shows generated submesh selections only as mesh entries,
   avoiding duplicate element-set entries. Generated submesh sets remain in the
   set manager and are excluded from FDH5 exports; user-created sets are retained.
-- `add_output` now defaults to `compressed=True`. FDH5 retains its previous
-  default gzip level 4, but honors explicit `False` and integer levels instead
-  of ignoring the option. Other formats supporting the boolean compression
-  option now also default to compressed output.
+- `add_output` now defaults to `compressed=None`, using the configured FDH5
+  storage defaults (gzip level 4 initially) and honoring explicit `False`.
+  Other formats supporting the boolean compression option default to
+  compressed output when the argument is omitted.
 - Automatic beam/shell tangent switching tracks significant improvement
   against a reference error so oscillations do not conceal stagnation. Switching
   resets the progress counters, and adaptive stiffness gets an opportunity to
@@ -153,12 +235,10 @@ semantic versioning.
   50 % with a constant permeability). The limitation entry now describes the
   pore-closure bound `J > 1 - phi_0` of deformation-dependent permeabilities,
   and `tests/test_poromech_finite_strain.py` runs at 20 % compression.
-- Require `simcoon>=2.3`. Plane-stress tangents are already condensed by
+- Require `simcoon>=2.4`. Plane-stress tangents are already condensed by
   Simcoon and are no longer condensed a second time by fedoo.
-- Plane-stress UMAT laws (`2Dstress` space, shell thickness points) now store
-  the out-of-plane strain solved by the material point in
-  `assembly.sv["Strain"]` (previously left at zero), and hand it back to the
-  law as the start state of the next increment.
+- Exclude `ipctk==1.6.1` on Linux because its wheel can crash on CPUs without
+  AVX-512. Other platforms retain the `ipctk>=1.6` requirement.
 - Deprecated: setting `corate` on a constitutive law (`ConstitutiveLaw` and
   all subclasses, e.g. `Simcoon`, `ElastoPlasticity`, shell laws) emits a
   `DeprecationWarning`, and will raise an `AttributeError` in a future
@@ -166,7 +246,7 @@ semantic versioning.
   `material.corate = ...` has always been silently ignored.
 - `Simcoon` / `Simcoon.from_modular` docstrings document `tangent_mode` with
   the simcoon >= 2.0 numbering: 0 elastic, 1 continuum (fedoo default),
-  2 algorithmic tangent of the convex cutting plane return mapping (simcoon
+  2 algorithmic tangent of the integrator used (simcoon
   default). Simcoon 2.3 no longer accepts mode 3: the integration algorithm
   is a separate Simcoon setting. The numbering of
   simcoon < 2.0 differs (0 continuum, 1 algorithmic).
@@ -223,10 +303,37 @@ semantic versioning.
 - `fedoo[solver]` installs python-mumps instead of pypardiso on macOS (also
   on Intel Macs, where pypardiso does not work); pypardiso is kept for
   Linux and Windows x86_64.
-
+- The material-point helpers of the nonlinear shells moved to
+  `fedoo.constitutivelaw._material_points`, shared with the beam fibers.
+- Simcoon capabilities are queried directly through `total_formulation_serves`
+  and `condensation_serves`, available in the required Simcoon versions.
+  Compatibility fallbacks for older versions are removed. Hyperelastic
+  Simcoon laws built on F are accepted in
+  `2Dstress` and `1Dstress` when simcoon reports, through
+  `condensation_serves`, that it condenses the state; unsupported laws and
+  formulations raise `NotImplementedError`.
+- UMAT laws in a reduced stress state (`2Dstress`, `1Dstress`) now store the
+  strain of the stress-free components solved by the material point in
+  `assembly.sv["Strain"]` (previously left at zero), and hand it back to the
+  law as the start state of the next increment.
+- A UMAT law is refused in a reduced stress state (`NotImplementedError`)
+  unless it enforces the state: Simcoon laws that simcoon reports as
+  condensed for the formulation in use (rate or total), or callbacks that
+  declare `reduced_states`. Fedoo used to condense the tangent of any UMAT in
+  `2Dstress` while keeping its 3D stress, which is about 35 % too stiff for
+  an isotropic law and inconsistent with the tangent. See Migration.
+- A UMAT law with a material frame is refused in a reduced stress state when
+  the frame is tilted with respect to it (out of the plane in `2Dstress`, off
+  the axis in `1Dstress`), instead of condensing the state in the material
+  frame. Native elastic laws, which condense after the rotation, are
+  unaffected.
+- `Mechanical3D.get_H_plane_stress` now returns a dense array instead of
+  nested lists.
 
 ### Fixed
 
+- Release Pardiso's native factorization memory when factorization reuse is
+  disabled or its context is replaced.
 - Coordinate-only mesh expressions no longer assume element connectivity is
   present, restoring geometry-based element selection in examples such as
   spherical shell compression. Element expressions retain the original mesh's
@@ -313,9 +420,36 @@ semantic versioning.
   residual missed a factor of order J, while the tangent used the current
   mesh. Transient finite-strain consolidation was wrong by about the strain
   level (5 % at 5 % compression), but drained states were not affected.
+- `Mechanical3D.get_H_condensed` and `get_H_plane_stress` are idempotent:
+  a tangent already condensed by the law (zero rows and columns on the
+  condensed slots, as returned by Simcoon >= 2.3 with `ndi < 3`) is kept
+  instead of being divided by a zero block. Simcoon laws in plane stress
+  (shells) and uniaxial stress (beam fibers) returned NaN or a singular
+  matrix with these Simcoon versions; full 3D tangents of older versions
+  are condensed as before. A UMAT law that declares condensing the reduced
+  state itself (`Simcoon`, through `condensation_serves`) now hands its
+  tangent over as returned: fedoo only condenses the tangents of laws that
+  do not. A condensed component without stiffness (zero row and column) is
+  left out of the condensation instead of raising a singular-matrix error.
+- Plane-stress condensation of native elastic laws
+  (`Mechanical3D.get_H_plane_stress`) releases the two transverse shear
+  stresses as well as the normal one. Only the ZZ component was condensed,
+  which is exact for isotropic laws and for orthotropic laws with an axis
+  normal to the plane, and too stiff for a law tilted out of the plane.
+  Results of the former are unchanged.
+- `ShellHomogeneousNonLinear` and `ShellLaminateNonLinear` integrate the
+  shell tangent again when an increment starts. A material that starts each
+  increment from its elastic tangent (`use_elastic_lt`, the default of
+  `Simcoon`) left the shell with the tangent of the last iteration, so the
+  first iteration of an increment did not use the tangent of the material
+  points. Converged results are unchanged; iteration counts may differ.
 
 ### Migration
 
+- A `MechanicalUMAT` callback used in `2Dstress` must enforce plane stress
+  itself (zero ZZ, XZ and YZ stresses) and declare it with
+  `reduced_states=("2Dstress",)`; without the declaration the law is now
+  refused.
 - Remove `material.corate = ...` from scripts (it now warns and was never
   read). To choose
   the objective rate, set `wf.corate` on the `StressEquilibrium` weak form

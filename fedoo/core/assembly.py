@@ -6,7 +6,7 @@ from scipy import sparse
 from fedoo.core._sparsematrix import RowBlocMatrix
 from fedoo.core._sparsematrix import _BlocSparse as BlocSparse
 from fedoo.core.assembly_sum import AssemblySum
-from fedoo.core.base import AssemblyBase
+from fedoo.core.base import AssemblyBase, InvalidKinematicStateError
 from fedoo.core.mesh import Mesh
 from fedoo.core.weakform import WeakFormBase, _AssemblyOptions, WeakFormSum
 from fedoo.lib_elements.element_list import (
@@ -1149,6 +1149,41 @@ class Assembly(AssemblyBase):
             self.compute_elementary_operators()
         return self.mesh._saved_gaussian_quadrature_mat[cache_key]
 
+    def get_reference_measure_ratio(self):
+        """Return the reference-to-current integration measure ratio.
+
+        On a deformed assembly (typically ``assembly.current`` in UL),
+        return ``dμ0/dμ`` as an array in assembly Gauss-point order. The
+        measure is length, area, or volume according to the mesh geometry.
+        For axisymmetric meshes it is the meridional area, with the radial
+        factor supplied by the weak form. On a reference assembly return 1.0.
+        """
+        reference = getattr(self, "_reference_assembly", None)
+        if reference is None:
+            return 1.0
+
+        current_quadrature = self._get_gaussian_quadrature_mat()
+        reference_quadrature = reference._get_gaussian_quadrature_mat()
+        # The CSR matrices contain only diagonal entries. A missing entry
+        # indicates a vanishing integration measure.
+        if (
+            current_quadrature.nnz != current_quadrature.shape[0]
+            or reference_quadrature.nnz != reference_quadrature.shape[0]
+        ):
+            raise InvalidKinematicStateError(
+                "Reference integration requires nonzero measures."
+            )
+
+        # The same quadrature weights occur in both diagonals and cancel,
+        # including the negative weights of some simplex rules.
+        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+            ratio = reference_quadrature.data / current_quadrature.data
+        if np.any(~np.isfinite(ratio)) or np.any(ratio <= 0):
+            raise InvalidKinematicStateError(
+                "Invalid reference-to-current measure ratio."
+            )
+        return ratio
+
     def _get_associated_variables(
         self,
     ):  # associated variables (rotational dof for C1 elements) of elm_type
@@ -1489,6 +1524,7 @@ class Assembly(AssemblyBase):
                 new_mesh._saved_gausspoint2node_l2 = {}
                 new_assembly = copy(self)
                 new_assembly.mesh = new_mesh
+                new_assembly._reference_assembly = self
                 self.current = new_assembly
             else:
                 self.current.mesh.nodes = new_crd
