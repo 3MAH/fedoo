@@ -278,6 +278,7 @@ class Assembly(AssemblyBase):
                 self.global_matrix = 0
             if compute != "matrix":
                 self.global_vector = 0
+                self._add_nodal_vector()
             return
 
         mat_gaussian_quadrature = self._get_gaussian_quadrature_mat()
@@ -492,6 +493,14 @@ class Assembly(AssemblyBase):
                             wf.op[ii + 1].ordre,
                             wf.op_vir[ii + 1].u,
                         ]  # True if factorization is possible with next op
+                        if change_mat_lumping:
+                            # a lumped term cannot share the matrix of a consistent one
+                            factWithNextOp = factWithNextOp and (
+                                mat_lumping
+                                == self.weakform._list_mat_lumping[
+                                    sorted_indices[ii + 1]
+                                ]
+                            )
                         if factWithNextOp:
                             if listMatvir is None:
                                 listMatvir = [
@@ -578,6 +587,7 @@ class Assembly(AssemblyBase):
                     self.global_vector = mat_change_of_basis.T * VV
                 else:
                     self.global_vector = VV  # numpy array
+                self._add_nodal_vector()
 
             if self._saved_bloc_structure is None:
                 self._saved_bloc_structure = MM.get_BlocStructure()
@@ -1375,6 +1385,66 @@ class Assembly(AssemblyBase):
                 matrix += coef_matrix @ M
 
         return matrix
+
+    def _add_nodal_vector(self):
+        """Add the nodal vector of the weak form to the assembled one."""
+        get_nodal_vector = getattr(self.weakform, "get_nodal_vector", None)
+        if get_nodal_vector is None:
+            return
+        nodal = get_nodal_vector(self, self._pb)
+        if np.isscalar(nodal) and nodal == 0:
+            return
+        # global_vector holds minus the internal forces, as the weak equation
+        if np.isscalar(self.global_vector):
+            self.global_vector = -np.asarray(nodal, dtype=float)
+        else:
+            self.global_vector[: len(nodal)] -= nodal
+
+    def lumped_operator_apply(self, wf, nodal_vector):
+        """Apply the row-sum lumped matrix of a bilinear operator to a vector.
+
+        The lumped matrix of each term is diagonal, with the sum of the rows
+        of its consistent matrix: this is the product computed by the assembly
+        for a weak form using ``mat_lumping``, without building the matrix.
+
+        Parameters
+        ----------
+        wf : DiffOp
+            Bilinear operator (terms without trial function are ignored).
+        nodal_vector : array_like
+            One value per variable and node, in the global DOF order.
+
+        Returns
+        -------
+        numpy.ndarray
+            Nodal vector with one value per variable and node.
+        """
+        mat_change_of_basis = self.get_change_of_basis_mat()
+        if not (np.isscalar(mat_change_of_basis) and mat_change_of_basis == 1):
+            raise NotImplementedError(
+                "A lumped operator is not available with a change of basis."
+            )
+        n_nodes = self.mesh.n_nodes
+        weights = self._get_gaussian_quadrature_mat().data
+        nodal_vector = np.asarray(nodal_vector, dtype=float)
+        ones = np.ones(n_nodes)
+        result = np.zeros(self.space.nvar * n_nodes)
+        for op, op_vir, coef in zip(wf.op, wf.op_vir, wf.coef):
+            if np.isscalar(op) and op == 1:
+                continue
+            mat = self._get_elementary_operator(op)
+            mat_vir = self._get_elementary_operator(op_vir)
+            if len(mat) != 1 or len(mat_vir) != 1:
+                raise NotImplementedError(
+                    "A lumped operator is not available for associated variables."
+                )
+            if not (np.isscalar(coef) or len(coef) == 1):
+                coef = self.mesh.data_to_gausspoint(coef[:], self.n_elm_gp)
+            diagonal = mat_vir[0].T @ (weights * coef * (mat[0] @ ones))
+            rows = slice(op_vir.u * n_nodes, (op_vir.u + 1) * n_nodes)
+            cols = slice(op.u * n_nodes, (op.u + 1) * n_nodes)
+            result[rows] += diagonal * nodal_vector[cols]
+        return result
 
     def operator_apply(self, wf, nodal_vector, use_local_dof=False):
         """Apply a discrete nodal vector to the trial space of a bilinear operator.
