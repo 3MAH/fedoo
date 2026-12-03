@@ -15,7 +15,7 @@ dependencies:
   - vtk>=9.2
   - pypandoc
   - pyvista>=0.47
-  - simcoon>=2.4
+  - simcoon>=2.7
   - gmsh
   - python-gmsh
   - pytest

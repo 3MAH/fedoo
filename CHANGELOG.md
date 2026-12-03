@@ -39,6 +39,13 @@ semantic versioning.
 
 ### Changed
 
+- **simcoon 2.7 is required.** Importing fedoo with an older simcoon raises an
+  ``ImportError`` that says so. The finite-strain weak forms convert the simcoon
+  tangent (a Kirchhoff box) to ``dS/dE`` with the ``Lt_convert`` keys
+  ``DtauDe_2_DSDE``, ``DtauDe_JaumannDD_2_DSDE`` and
+  ``DtauDe_GreenNaghdiDD_2_DSDE``. The ``DsigmaDe_*`` keys used before did the
+  same conversion up to simcoon 2.6 and are Cauchy conversions (a factor ``J``)
+  from 2.7 on. Results are unchanged.
 - **``FE2`` accepts ``micro_nr_options``** for the microscopic Newton-Raphson
   criterion, tolerance (default 0.05), and other existing solver settings.
   The time of a microscopic problem now follows the macroscopic
