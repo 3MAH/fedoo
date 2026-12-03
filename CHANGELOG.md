@@ -6,6 +6,17 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- **``NonLinear.nlsolve(max_increment={"Temp": 10.0})``** limits the change of
+  the nodal values of a variable (or of a vector such as ``"Disp"``) over one
+  time increment. A converged increment exceeding a limit is rejected, rolled
+  back and restarted with the time increment multiplied by
+  ``0.85 * limit / change``; the time increment is not increased while the
+  change stays close to the limit. Nodes prescribed by a Dirichlet condition
+  are not checked. With ``update_dt=False`` an exceeded limit raises
+  ``RuntimeError``. Without the option the time stepping is unchanged.
+
 ### Changed
 
 - **``FE2`` accepts ``micro_nr_options``** for the microscopic Newton-Raphson

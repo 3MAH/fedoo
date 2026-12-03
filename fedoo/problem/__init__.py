@@ -384,6 +384,15 @@ Time-Steering Parameters
   Defaults to ``max_subiter // 3``.
 * **dt_min**: The safety floor for time-stepping; if ``dt`` falls below this 
   value, the solver raises a ``RuntimeError``.
+* **max_increment**: Largest change allowed over one increment for the nodal
+  values of some variables, e.g. ``max_increment={"Temp": 10.0}`` (a variable
+  or a vector name such as ``"Disp"``; nodes prescribed by a Dirichlet
+  condition are not checked). A converged increment exceeding a limit is
+  rejected and restarted with ``dt`` multiplied by ``0.85 * limit / change``,
+  and ``dt`` is not increased while the change stays close to the limit. This
+  keeps a transient analysis accurate when the solution evolves quickly
+  (thermal shock, consolidation). It needs ``update_dt=True``: with a fixed
+  time increment an exceeded limit raises a ``RuntimeError``.
 * **tmax / t0**: Define the initial and final time for the simulation.
 
 Output and Callback Strategies
