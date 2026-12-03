@@ -140,6 +140,15 @@ class WeakFormBase:
     def get_weak_equation(self, assembly):
         return NotImplemented
 
+    def get_nodal_vector(self, assembly, pb):
+        """Internal nodal vector that is not a Gauss-point integral, or 0.
+
+        Added to the residual of the weak equation, with the same sign: a
+        lumped storage, for instance, acts on nodal values. The vector has one
+        value per variable and node, in the global DOF order.
+        """
+        return 0
+
     def set_storage(self, storage, evolution=None):
         """Attach a time-storage weakform to this static weakform.
 
@@ -410,6 +419,9 @@ class WeakFormSum(WeakFormBase):
                 )  # generate a list of mat_lumping value for each elementary op
             Diff += Diff_wf
         return Diff
+
+    def get_nodal_vector(self, assembly, pb):
+        return sum(wf.get_nodal_vector(assembly, pb) for wf in self._list_weakform)
 
     def initialize(self, assembly, pb):
         for wf in self._list_weakform:
