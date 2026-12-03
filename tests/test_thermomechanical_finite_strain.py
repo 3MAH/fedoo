@@ -6,39 +6,43 @@ import pytest
 import fedoo as fd
 
 
+LAWS = {
+    # rho, c_p, then the mechanical props, and the number of state variables
+    "ELISO": ([1, 2, 100, 0.2, 0.001], 1),
+    # axis, EL, ET, nuTL, nuTT, GLT, alphaL, alphaT
+    "ELIST": ([1, 2, 1, 150, 100, 0.2, 0.25, 35, 0.001, 0.002], 1),
+    # Ex, Ey, Ez, nuxy, nuxz, nuyz, Gxy, Gxz, Gyz, alphax, alphay, alphaz
+    "ELORT": (
+        [1, 2, 150, 100, 90, 0.2, 0.15, 0.25, 40, 35, 30, 0.001, 0.002, 0.0015],
+        1,
+    ),
+    # E, nu, alpha, sigmaY, k, m
+    "EPICP": ([1, 2, 100, 0.2, 0.001, 2.0, 30.0, 0.5], 8),
+}
+
+
 def _model(
     formulation="TL",
-    kind="isotropic",
+    umat="ELISO",
     heat_first=False,
     dynamic=False,
     dimension="3D",
-    coupling=True,
+    reference_temperature=300,
+    props=None,
 ):
     fd.ModelingSpace(dimension)
     if dimension == "3D":
         mesh = fd.mesh.box_mesh(nx=2, ny=2, nz=2, elm_type="hex8")
     else:
         mesh = fd.mesh.rectangle_mesh(nx=3, ny=2, elm_type="quad4")
-    thermal = fd.constitutivelaw.ThermalProperties(
+    default, n_statev = LAWS[umat]
+    material = fd.constitutivelaw.SimcoonThermoMechanical(
+        umat,
+        default if props is None else props,
         [[1.2, 0.15, 0], [0.15, 0.8, 0], [0, 0, 0.6]],
-        2,
-        1,
-        alpha=[0.001, 0.002, 0.0015, 0.0003, 0, 0],
-        reference_temperature=300,
-        coupling=coupling,
+        n_statev=n_statev,
+        reference_temperature=reference_temperature,
     )
-    if kind == "isotropic":
-        material = fd.constitutivelaw.ElasticIsotrop(100, 0.2, thermal=thermal)
-    elif kind == "orthotropic":
-        material = fd.constitutivelaw.ElasticOrthotropic(
-            150, 100, 90, 30, 35, 40, 0.2, 0.15, 0.25, thermal=thermal
-        )
-    else:
-        rng = np.random.default_rng(27)
-        A = rng.normal(size=(6, 6))
-        material = fd.constitutivelaw.ElasticAnisotropic(
-            20 * (A @ A.T + np.eye(6)), thermal=thermal
-        )
     mechanical = fd.weakform.StressEquilibrium(material, nlgeom=formulation)
     heat = fd.weakform.HeatEquation(material, nlgeom="TL")
     wf = heat + mechanical if heat_first else mechanical + heat
@@ -50,6 +54,13 @@ def _model(
     if dynamic:
         pb.set_time_integrator(fd.time.SECOND_ORDER, fd.time.Newmark())
     return pb, assembly, material
+
+
+def _with_expansion(umat, alpha):
+    """Props of a law with its last expansion coefficients replaced."""
+    props = list(LAWS[umat][0])
+    props[-len(alpha) :] = alpha
+    return props
 
 
 def _trial(pb):
@@ -71,20 +82,22 @@ def _trial(pb):
 
 
 @pytest.mark.parametrize("formulation", ["TL", "UL"])
-@pytest.mark.parametrize("kind", ["isotropic", "orthotropic", "anisotropic"])
+@pytest.mark.parametrize("umat", ["ELISO", "ELIST", "ELORT", "EPICP"])
 @pytest.mark.parametrize("heat_first", [False, True])
 @pytest.mark.parametrize("dynamic", [False, True])
 @pytest.mark.parametrize("dimension", ["3D", "2Dplane"])
 def test_four_finite_strain_blocks_match_residual_derivatives(
-    formulation, kind, heat_first, dynamic, dimension
+    formulation, umat, heat_first, dynamic, dimension
 ):
-    pb, assembly, _ = _model(formulation, kind, heat_first, dynamic, dimension)
+    pb, assembly, _ = _model(formulation, umat, heat_first, dynamic, dimension)
     pb.initialize()
     pb.dtime = 0.2
     pb.set_start()
     trial = _trial(pb)
     pb._dU = trial.copy()
     pb.update()
+    if umat == "EPICP":  # the trial state is plastic
+        assert np.max(assembly.sv["Statev"][1]) > 1e-3
     tangent = assembly.current.get_global_matrix().copy()
     rank = assembly.space.variable_rank("Temp")
     thermal = np.arange(rank * pb.mesh.n_nodes, (rank + 1) * pb.mesh.n_nodes)
@@ -115,17 +128,22 @@ def _criterion(pb):
 
 
 @pytest.mark.parametrize("formulation", ["TL", "UL"])
-@pytest.mark.parametrize("kind", ["isotropic", "orthotropic", "anisotropic"])
-def test_large_stress_free_thermal_expansion(formulation, kind):
-    pb, assembly, material = _model(formulation, kind)
-    material.thermal.alpha = np.array([0.008, 0.010, 0.012])
-    material.thermal.coupling = False
+@pytest.mark.parametrize("umat", ["ELISO", "ELORT", "EPICP"])
+def test_large_stress_free_thermal_expansion(formulation, umat):
+    """Logarithmic expansion coefficients: stretches exp(alpha dT), no stress."""
+    alpha = np.array([0.008, 0.010, 0.012] if umat == "ELORT" else [0.01] * 3)
+    if umat == "ELORT":
+        props = _with_expansion(umat, list(alpha))
+    else:
+        props = list(LAWS[umat][0])
+        props[4] = 0.01
+    pb, assembly, material = _model(formulation, umat, props=props)
     for axis in "XYZ":
         pb.bc.add("Dirichlet", pb.mesh.find_nodes(axis, 0), "Disp" + axis, 0)
     pb.bc.add("Dirichlet", np.arange(pb.mesh.n_nodes), "Temp", 320, start_value=300)
     _criterion(pb)
     pb.nlsolve(dt=0.1, tmax=0.2, update_dt=False, print_info=0)
-    expected = np.expm1(material.thermal.alpha * 20)[:, None] * pb.mesh.nodes.T
+    expected = np.expm1(alpha * 20)[:, None] * pb.mesh.nodes.T
     np.testing.assert_allclose(pb.get_disp(), expected, atol=1e-9)
     np.testing.assert_allclose(assembly.sv["Stress"].asarray(), 0, atol=1e-8)
 
@@ -133,8 +151,10 @@ def test_large_stress_free_thermal_expansion(formulation, kind):
 @pytest.mark.parametrize("formulation", ["TL", "UL"])
 @pytest.mark.parametrize("dimension", ["3D", "2Dplane"])
 def test_adiabatic_finite_extension_and_retry(formulation, dimension):
-    pb, assembly, material = _model(formulation, dimension=dimension)
-    material.thermal.alpha = 0.01
+    rho, c_p, E, nu, alpha = 1, 2, 100, 0.2, 0.01
+    pb, assembly, material = _model(
+        formulation, dimension=dimension, props=[rho, c_p, E, nu, alpha]
+    )
     diagonal = np.array([1.2, 0.9, 1.05])[: pb.mesh.ndim]
     for i, axis in enumerate("XYZ"[: pb.mesh.ndim]):
         pb.bc.add(
@@ -145,11 +165,16 @@ def test_adiabatic_finite_extension_and_retry(formulation, dimension):
         )
     _criterion(pb)
     pb.nlsolve(dt=0.2, tmax=0.2, update_dt=False, print_info=0)
-    beta = material.E * 0.01 / (1 - 2 * material.nu)
-    expected = 300 / (
-        1
-        + beta * np.log(np.prod(diagonal)) / (material.density * material.specific_heat)
-    )
+    # umat_T keeps the entropy rho c_p ln(T/T0) + alpha tr(stress), with the
+    # dual stress of ln U: tr = 3 K (ln J - 3 alpha (T - T0)).
+    bulk = E / (3 * (1 - 2 * nu))
+    expected = 300.0
+    for _ in range(50):  # scalar Newton
+        residual = rho * c_p * np.log(expected / 300) + 3 * bulk * alpha * (
+            np.log(np.prod(diagonal)) - 3 * alpha * (expected - 300)
+        )
+        expected -= residual / (rho * c_p / expected - 9 * bulk * alpha**2)
+    assert abs(expected - 300) > 1
     np.testing.assert_allclose(pb.get_temp(), expected, atol=1e-9)
     saved_F = assembly.sv["F"].copy()
     saved_stress = assembly.sv["Stress"].asarray().copy()
@@ -164,12 +189,12 @@ def test_adiabatic_finite_extension_and_retry(formulation, dimension):
     np.testing.assert_allclose(assembly.sv["HeatSource"], 0, atol=1e-9)
 
 
-@pytest.mark.parametrize("kind", ["isotropic", "orthotropic", "anisotropic"])
+@pytest.mark.parametrize("umat", ["ELISO", "ELIST", "ELORT", "EPICP"])
 @pytest.mark.parametrize("dynamic", [False, True])
-def test_tl_and_ul_produce_the_same_coupled_system(kind, dynamic):
+def test_tl_and_ul_produce_the_same_coupled_system(umat, dynamic):
     systems = []
     for formulation in ("TL", "UL"):
-        pb, assembly, _ = _model(formulation, kind, dynamic=dynamic)
+        pb, assembly, _ = _model(formulation, umat, dynamic=dynamic)
         pb.initialize()
         pb.dtime = 0.2
         pb.set_start()
@@ -186,7 +211,7 @@ def test_tl_and_ul_produce_the_same_coupled_system(kind, dynamic):
 def test_reference_mass_is_preserved_at_finite_volume(formulation):
     systems = []
     for dynamic in (False, True):
-        pb, assembly, _ = _model(formulation, dynamic=dynamic, coupling=False)
+        pb, assembly, _ = _model(formulation, dynamic=dynamic)
         pb.initialize()
         pb.dtime = 0.2
         pb.set_start()
@@ -201,7 +226,7 @@ def test_reference_mass_is_preserved_at_finite_volume(formulation):
 
 @pytest.mark.parametrize("formulation", ["TL", "UL"])
 def test_rigid_rotation_preserves_thermal_history(formulation):
-    pb, assembly, _ = _model(formulation, "anisotropic")
+    pb, assembly, _ = _model(formulation, "ELORT")
     F0 = np.array([[1.2, 0.25, 0], [0.05, 0.9, 0], [0, 0, 1.1]])
     for i, axis in enumerate("XYZ"):
         values = ((F0 - np.eye(3)) @ pb.mesh.nodes.T)[i]
@@ -227,12 +252,6 @@ def test_rigid_rotation_preserves_thermal_history(formulation):
     expected = np.einsum("ij,jkn,lk->iln", R, stress, R)
     np.testing.assert_allclose(assembly.sv["Stress"].to_tensor(), expected, atol=1e-9)
     np.testing.assert_allclose(assembly.sv["HeatSource"], 0, atol=1e-9)
-    material = assembly.weakform.constitutivelaw[0]
-    np.testing.assert_allclose(
-        material.get_stress_from_strain(assembly, assembly.sv["Strain"]).to_tensor(),
-        expected,
-        atol=1e-9,
-    )
 
 
 @pytest.mark.parametrize("nlgeom", ["TL", None])
@@ -267,127 +286,36 @@ def test_heat_only_problem_uses_prescribed_deformation_and_reference_capacity(nl
         np.testing.assert_allclose(transformed, reference, atol=1e-9, rtol=1e-9)
 
 
-SIMCOON_LAWS = {
-    # rho, c_p, E, nu, alpha (, sigmaY, k, m) and the number of state variables
-    "ELISO": ([1, 2, 100, 0.2, 0.001], 1),
-    "EPICP": ([1, 2, 100, 0.2, 0.001, 2.0, 30.0, 0.5], 8),
-}
-
-
-def _simcoon_model(formulation, umat="ELISO", reference_temperature=None):
-    fd.ModelingSpace("3D")
-    mesh = fd.mesh.box_mesh(nx=2, ny=2, nz=2, elm_type="hex8")
-    props, n_statev = SIMCOON_LAWS[umat]
-    material = fd.constitutivelaw.SimcoonThermoMechanical(
-        umat,
-        props,
-        [[1.2, 0.15, 0], [0.15, 0.8, 0], [0, 0, 0.6]],
-        n_statev=n_statev,
-        reference_temperature=reference_temperature,
-    )
-    assembly = fd.Assembly.create(
-        fd.weakform.StressEquilibrium(material, nlgeom=formulation)
-        + fd.weakform.HeatEquation(material, nlgeom="TL"),
-        mesh,
-    )
-    pb = fd.problem.NonLinear(assembly)
-    pb.set_solver("direct_scipy")
-    pb.set_dof("Temp", 300)
-    pb.set_time_integrator(fd.time.FIRST_ORDER, fd.time.BackwardEuler())
-    return pb, assembly, material
-
-
 @pytest.mark.parametrize("formulation", ["TL", "UL"])
-@pytest.mark.parametrize("umat", ["ELISO", "EPICP"])
-def test_simcoon_finite_strain_blocks_match_residual_derivatives(formulation, umat):
-    pb, assembly, _ = _simcoon_model(formulation, umat)
+@pytest.mark.parametrize("reference_temperature", [None, 280.0])
+def test_eliso_stress_is_the_hencky_stress(formulation, reference_temperature):
+    """tau = 2 mu ln V + lambda tr(ln V) 1 - 3 K alpha (T - T_ref) 1, sigma = tau/J."""
+    rho, c_p, E, nu, alpha = LAWS["ELISO"][0]
+    pb, assembly, _ = _model(
+        formulation, "ELISO", reference_temperature=reference_temperature
+    )
     pb.initialize()
     pb.dtime = 0.2
     pb.set_start()
-    trial = _trial(pb)
-    pb._dU = trial.copy()
+    pb._dU = _trial(pb)
     pb.update()
-    if umat == "EPICP":  # the trial state is plastic
-        assert np.max(assembly.sv["Statev"][1]) > 1e-3
-    tangent = assembly.current.get_global_matrix().copy()
-    rank = assembly.space.variable_rank("Temp")
-    thermal = np.arange(rank * pb.mesh.n_nodes, (rank + 1) * pb.mesh.n_nodes)
-    mechanical = np.setdiff1d(np.arange(pb.n_dof), thermal)
-    rng = np.random.default_rng(13)
-    for indices in (mechanical, thermal):
-        direction = np.zeros(pb.n_dof)
-        direction[indices] = rng.normal(size=len(indices))
-        h = 1e-6
-        pb._dU = trial + h * direction
-        pb.update(compute="vector")
-        plus = -pb.get_D().copy()
-        pb._dU = trial - h * direction
-        pb.update(compute="vector")
-        minus = -pb.get_D().copy()
-        actual, expected = (plus - minus) / (2 * h), tangent @ direction
-        for block in (mechanical, thermal):
-            np.testing.assert_allclose(
-                actual[block], expected[block], rtol=2e-6, atol=2e-6
-            )
-
-
-@pytest.mark.parametrize("umat", ["ELISO", "EPICP"])
-def test_simcoon_tl_and_ul_produce_the_same_coupled_system(umat):
-    systems = []
-    for formulation in ("TL", "UL"):
-        pb, assembly, _ = _simcoon_model(formulation, umat)
-        pb.initialize()
-        pb.dtime = 0.2
-        pb.set_start()
-        pb._dU = _trial(pb)
-        pb.update()
-        systems.append(
-            (assembly.current.get_global_matrix().toarray(), pb.get_D().copy())
-        )
-    for tl, ul in zip(*systems):
-        np.testing.assert_allclose(tl, ul, atol=1e-9, rtol=1e-9)
-
-
-@pytest.mark.parametrize("formulation", ["TL", "UL"])
-@pytest.mark.parametrize("reference_temperature", [None, 280.0])
-def test_simcoon_eliso_stress_is_the_native_hencky_stress(
-    formulation, reference_temperature
-):
-    """Same energy as the native law: C:(ln U - alpha (T - T_ref))."""
-    stresses = []
-    for simcoon in (True, False):
-        if simcoon:
-            pb, assembly, _ = _simcoon_model(
-                formulation, "ELISO", reference_temperature
-            )
-        else:
-            pb, assembly, material = _model(formulation, coupling=False)
-            material.thermal.alpha = 0.001
-            material.thermal.reference_temperature = (
-                300 if reference_temperature is None else reference_temperature
-            )
-        pb.initialize()
-        pb.dtime = 0.2
-        pb.set_start()
-        pb._dU = _trial(pb)
-        pb.update()
-        stresses.append(np.asarray(assembly.sv["Stress"].asarray()).copy())
-    np.testing.assert_allclose(stresses[0], stresses[1], rtol=1e-9, atol=1e-9)
-
-
-@pytest.mark.parametrize("formulation", ["TL", "UL"])
-@pytest.mark.parametrize("umat", ["ELISO", "EPICP"])
-def test_simcoon_large_stress_free_thermal_expansion(formulation, umat):
-    pb, assembly, material = _simcoon_model(formulation, umat)
-    material.props[4, 0] = 0.01  # logarithmic expansion coefficient
-    for axis in "XYZ":
-        pb.bc.add("Dirichlet", pb.mesh.find_nodes(axis, 0), "Disp" + axis, 0)
-    pb.bc.add("Dirichlet", np.arange(pb.mesh.n_nodes), "Temp", 320, start_value=300)
-    _criterion(pb)
-    pb.nlsolve(dt=0.1, tmax=0.2, update_dt=False, print_info=0)
-    expected = np.expm1(0.01 * 20) * pb.mesh.nodes.T
-    np.testing.assert_allclose(pb.get_disp(), expected, atol=1e-9)
-    np.testing.assert_allclose(assembly.sv["Stress"].asarray(), 0, atol=1e-8)
+    F = np.asarray(assembly.sv["F"]).transpose(2, 0, 1)
+    values, vectors = np.linalg.eigh(F @ F.transpose(0, 2, 1))
+    log_v = np.einsum("nik,nk,njk->nij", vectors, 0.5 * np.log(values), vectors)
+    lame, shear = E * nu / ((1 + nu) * (1 - 2 * nu)), E / (2 * (1 + nu))
+    reference = 300 if reference_temperature is None else reference_temperature
+    theta = np.asarray(assembly.sv["Temp"]) - reference
+    pressure = (
+        lame * np.trace(log_v, axis1=1, axis2=2) - E / (1 - 2 * nu) * alpha * theta
+    )
+    kirchhoff = 2 * shear * log_v + pressure[:, None, None] * np.eye(3)
+    expected = kirchhoff / np.linalg.det(F)[:, None, None]
+    np.testing.assert_allclose(
+        assembly.sv["Stress"].to_tensor().transpose(2, 0, 1),
+        expected,
+        rtol=1e-9,
+        atol=1e-9,
+    )
 
 
 def test_zero_initial_temperature_is_a_model_error_in_finite_strain():
@@ -436,7 +364,8 @@ def test_default_force_criterion_checks_each_field():
     pb.bc.add("Dirichlet", left, "Disp", 0)
     pb.bc.add("Dirichlet", left, "Temp", 300)
     pb.bc.add("Neumann", right, "DispX", 1e-3)
-    pb.bc.add("Neumann", right, "Temp", 1e4)
+    # 1e5 times the force, and a temperature rise the law still accepts
+    pb.bc.add("Neumann", right, "Temp", 1e2)
     assert pb.nr_parameters["criterion"] == "Force"
     pb.nlsolve(dt=0.5, tmax=1, update_dt=False, print_info=0)
     assert set(pb.nr_errors) == {"Disp", "Temp"}
@@ -451,12 +380,13 @@ def test_default_force_criterion_checks_each_field():
 @pytest.mark.parametrize("formulation", ["TL", "UL"])
 def test_default_force_criterion_converges_on_a_self_equilibrated_field(formulation):
     # free expansion: displacement reactions and residual are both round-off
-    pb, assembly, material = _model(formulation, "isotropic")
-    material.thermal.alpha = np.array([0.008, 0.010, 0.012])
-    material.thermal.coupling = False
+    alpha = np.array([0.008, 0.010, 0.012])
+    pb, assembly, material = _model(
+        formulation, "ELORT", props=_with_expansion("ELORT", list(alpha))
+    )
     for axis in "XYZ":
         pb.bc.add("Dirichlet", pb.mesh.find_nodes(axis, 0), "Disp" + axis, 0)
     pb.bc.add("Dirichlet", np.arange(pb.mesh.n_nodes), "Temp", 320, start_value=300)
     pb.nlsolve(dt=0.1, tmax=0.2, update_dt=False, print_info=0)
-    expected = np.expm1(material.thermal.alpha * 20)[:, None] * pb.mesh.nodes.T
+    expected = np.expm1(alpha * 20)[:, None] * pb.mesh.nodes.T
     np.testing.assert_allclose(pb.get_disp(), expected, atol=1e-6)

@@ -10,6 +10,10 @@ import warnings
 from typing import Callable
 
 
+# measured floor of a residual: 0.2 eps |A||x| (20 eps in finite strain)
+_FIELDS_ROUNDOFF = 1e3 * np.finfo(float).eps
+
+
 class NonLinear(Problem):
     def __init__(self, assembly, nlgeom=False, name="MainProblem"):
         if isinstance(assembly, str):
@@ -716,13 +720,50 @@ class NonLinear(Problem):
         """
         self._force_elastic_next_iter = True
 
-    def _field_errors(self, fields, unit_reference=False):
+    def _field_masks(self, fields):
+        """DOF mask of each field, and why they do not split the free DOFs.
+
+        The reason is None when every free DOF belongs to exactly one field
+        and no MPC mixes two fields.
+        """
+        dof_free = self._dof_free
+        covered = np.zeros(len(dof_free), dtype=bool)
+        labels = np.full(self.n_dof, -1, dtype=np.int32)
+        masks = {}
+        for label, field in enumerate(fields):
+            mask = self._new_vect_dof()
+            self._set_vect_component(mask, field, 1)
+            mask = mask.astype(bool)
+            selected = mask[dof_free]
+            if np.any(covered & selected):
+                return masks, "Convergence fields must not overlap on free DOFs."
+            covered |= selected
+            labels[mask] = label
+            masks[field] = mask
+        if not np.all(covered):
+            return masks, (
+                "Convergence fields must cover every free DOF, including global DOFs."
+            )
+        if self._MFext is not None:
+            mapping = self._MatCB.tocoo()
+            if np.any(labels[mapping.row] != labels[dof_free[mapping.col]]):
+                return masks, (
+                    "Fields convergence does not support MPCs mixing different fields."
+                )
+        return masks, None
+
+    def _field_errors(self, fields, unit_reference=False, masks=None):
         """Residual norm of each field divided by its own threshold.
 
         With ``unit_reference``, a field without reaction nor nodal load takes
-        a unit reference, as the Force criterion does, and a residual at the
-        round-off level of the assembled fluxes counts as converged.
+        a unit reference, as the Force criterion does. A residual at the
+        round-off level of the assembled fluxes always counts as converged:
+        that level grows with the absolute temperature and with ``1/dt``.
         """
+        if masks is None:
+            masks, reason = self._field_masks(fields)
+            if reason is not None:
+                raise ValueError(reason)
         norm_type = self.nr_parameters["norm_type"]
         dof_free = self._dof_free
         residual = self._get_free_dof_residual()
@@ -731,61 +772,41 @@ class NonLinear(Problem):
         force = np.array(self.get_ext_forces(include_mpc=False), dtype=float)
         applied = self.get_B()
         force[dof_free] = 0 if np.isscalar(applied) else applied[dof_free]
-        roundoff = self._flux_roundoff() if unit_reference else None
-        covered = np.zeros(len(dof_free), dtype=bool)
-        labels = (
-            np.full(self.n_dof, -1, dtype=np.int32) if self._MFext is not None else None
-        )
+        # Force keeps its wide margin; Fields only excludes unreachable levels
+        roundoff = self._flux_roundoff(1e-10 if unit_reference else _FIELDS_ROUNDOFF)
         errors = {}
-        for label, (field, parameters) in enumerate(fields.items()):
-            mask = self._new_vect_dof()
-            self._set_vect_component(mask, field, 1)
-            mask = mask.astype(bool)
+        for field, parameters in fields.items():
+            mask = masks[field]
             selected = mask[dof_free]
-            if np.any(covered & selected):
-                raise ValueError("Convergence fields must not overlap on free DOFs.")
-            covered |= selected
-            if labels is not None:
-                labels[mask] = label
             scale = parameters.get("reference")
             if scale is None:
                 scale = np.linalg.norm(force[mask], norm_type)
                 if scale == 0 and unit_reference:
                     scale = 1.0
             threshold = parameters.get("atol", 0) + parameters.get("rtol", 0) * scale
-            if roundoff is not None:
-                # self-equilibrated field: reactions and residual are both noise
-                threshold += np.linalg.norm(roundoff[mask], norm_type)
+            floor = np.linalg.norm(roundoff[mask], norm_type)
             value = (
                 np.linalg.norm(residual[selected], norm_type)
                 if np.any(selected)
                 else 0.0
             )
-            if threshold == 0 and value != 0:
+            if threshold == 0 and value > floor:
                 raise ValueError(
                     f"Field '{field}' has a zero reference (no reaction nor "
                     "nodal load) to scale its relative tolerance: give it "
                     "an atol or a reference."
                 )
+            # self-equilibrated field: reactions and residual are both noise
+            threshold += floor
             errors[field] = value / threshold if threshold else 0.0
-        if not np.all(covered):
-            raise ValueError(
-                "Convergence fields must cover every free DOF, including global DOFs."
-            )
-        if labels is not None:
-            mapping = self._MatCB.tocoo()
-            if np.any(labels[mapping.row] != labels[dof_free[mapping.col]]):
-                raise ValueError(
-                    "Fields convergence does not support MPCs mixing different fields."
-                )
         return errors
 
-    def _flux_roundoff(self):
-        """Round-off level of the assembled fluxes, from ``|A| |x|``."""
+    def _flux_roundoff(self, factor=1e-10):
+        """Round-off level of the assembled fluxes, ``factor * |A| |x|``."""
         matrix, dof = self.get_A(), self.get_dof_solution()
         if np.isscalar(matrix) or np.isscalar(dof):
             return self._new_vect_dof()
-        return 1e-10 * (abs(matrix) @ np.abs(dof))
+        return factor * (abs(matrix) @ np.abs(dof))
 
     def _force_errors_by_field(self):
         """Force errors of the displacement and temperature fields, or None.
@@ -797,10 +818,10 @@ class NonLinear(Problem):
         if "Temp" not in variables or "DispX" not in variables:
             return None
         fields = {"Disp": {"rtol": 1.0}, "Temp": {"rtol": 1.0}}
-        try:
-            return self._field_errors(fields, unit_reference=True)
-        except ValueError:  # other free dofs, or MPC mixing the fields
+        masks, reason = self._field_masks(fields)
+        if reason is not None:  # other free dofs, or MPC mixing the fields
             return None
+        return self._field_errors(fields, unit_reference=True, masks=masks)
 
     def set_nr_criterion(self, criterion="Force", **kargs):
         """Define the convergence criterion of the newton raphson algorithm.

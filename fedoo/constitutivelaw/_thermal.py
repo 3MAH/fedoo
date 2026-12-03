@@ -3,7 +3,7 @@
 import numpy as np
 
 from fedoo.core.base import InvalidKinematicStateError
-from fedoo.core.time_evolution import FIRST_ORDER, SECOND_ORDER
+from fedoo.core.time_evolution import SECOND_ORDER
 from fedoo.util.voigt_tensors import StrainTensorList
 
 
@@ -93,6 +93,12 @@ def initialize_thermal_state(material, assembly, pb):
         raise NotImplementedError(
             "Coupled thermal materials currently use global axes."
         )
+    if "Temp" in assembly.space.list_variables() and np.isscalar(pb.get_dof_solution()):
+        # the nodes would start from 0 K and the law from its reference
+        raise ValueError(
+            "Thermo-mechanical coupling requires an initial Temp field in "
+            "kelvin: set it before solving, e.g. pb.set_dof('Temp', 293.15)."
+        )
     integrator = pb.time_integrators.get(SECOND_ORDER)
     if getattr(integrator, "is_explicit", False):
         raise NotImplementedError(
@@ -112,10 +118,6 @@ def initialize_thermal_state(material, assembly, pb):
         raise ValueError("Thermo-mechanical coupling requires nonsymmetric assembly.")
     assembly.assume_sym = False
     strain, temperature = thermal_fields(material, assembly, pb, initial=not finite)
-    coupling = getattr(getattr(material, "thermal", None), "coupling", False)
-    if not finite and coupling and FIRST_ORDER in pb.time_integrators:
-        # the thermoelastic source is proportional to the absolute temperature
-        check_absolute_temperature(temperature, initial=True)
     if finite:
         import simcoon as sim
 

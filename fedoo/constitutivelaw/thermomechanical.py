@@ -43,8 +43,8 @@ class SimcoonThermoMechanical(Mechanical3D):
     props : array_like
         Thermal UMAT properties, which differ from the mechanical UMAT layout:
         ``[rho, c_p, ...]``, e.g. ``[rho, c_p, E, nu, alpha]`` for ELISO.
-        ``c_p`` is the capacity per mass at constant stress, whereas
-        ``ThermalProperties.specific_heat`` is the one at constant strain.
+        ``c_p`` is the capacity per mass at constant stress. The layout
+        beyond ``[rho, c_p]`` is the one of the law and is checked by Simcoon.
     thermal_conductivity : float or array_like
         Scalar or symmetric positive-semidefinite 3x3 conductivity tensor.
     n_statev : int, optional
@@ -77,9 +77,13 @@ class SimcoonThermoMechanical(Mechanical3D):
 
     def set_start(self, assembly, pb):
         commit_thermal_fields(assembly)
+        # the frozen call below replaces HeatSource by the one of a null step
+        converged = assembly.sv.get("HeatSource")
         self._evaluate(
             assembly, pb, start=False, committed=dict(assembly.sv), frozen=True
         )
+        if converged is not None:
+            assembly.sv["HeatSourceConverged"] = converged
 
     def to_start(self, assembly, pb):
         restored = copy(assembly)
@@ -98,35 +102,20 @@ class SimcoonThermoMechanical(Mechanical3D):
         name="",
     ):
         props = np.asarray(props, dtype=float)
-        if props.ndim != 1 or props.size < 5 or not np.all(np.isfinite(props)):
+        # the layout beyond [rho, c_p] belongs to the law: Simcoon checks it
+        if props.ndim != 1 or props.size < 2 or not np.all(np.isfinite(props)):
             raise ValueError(
-                "props must be a finite one-dimensional thermal UMAT property vector."
-            )
-        minimum_props, minimum_statev = {
-            "ELISO": (5, 1),
-            "EPICP": (8, 8),
-            "EPKCP": (9, 14),
-        }.get(umat_name, (2, 1))
-        if props.size < minimum_props:
-            raise ValueError(
-                f"{umat_name} needs at least {minimum_props} thermal properties."
+                "props must be a finite one-dimensional thermal UMAT property "
+                "vector starting with [rho, c_p]."
             )
         if props[0] <= 0 or props[1] <= 0:
             raise ValueError("Thermal UMAT requires rho>0 and c_p>0.")
-        if umat_name in ("ELISO", "EPICP", "EPKCP") and (
-            props[2] <= 0 or not -1 < props[3] < 0.5
-        ):
-            raise ValueError("Thermal UMAT requires E>0 and -1<nu<0.5.")
         if n_statev is None:
             if umat_name != "ELISO":
                 raise ValueError("Specify n_statev for this thermal UMAT.")
             n_statev = 1
         if int(n_statev) != n_statev or n_statev < 1:
             raise ValueError("n_statev must be a positive integer.")
-        if n_statev < minimum_statev:
-            raise ValueError(
-                f"{umat_name} needs at least {minimum_statev} state variables."
-            )
         super().__init__(density=props[0], name=name)
         self.umat_name = umat_name
         self.is_isotropic = umat_name in Simcoon._ISOTROPIC_UMATS
@@ -218,7 +207,6 @@ class SimcoonThermoMechanical(Mechanical3D):
                 temperature_start,
                 temperature_end - temperature_start,
                 ndi=3,
-                n_threads=1,
                 tangent_mode=self.tangent_mode,
                 start=start,
                 **options,
