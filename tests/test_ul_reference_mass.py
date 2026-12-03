@@ -9,17 +9,26 @@ DENSITY = 2.0
 STRETCH = (1.3, 0.9, 1.2)
 
 
-def _system(space, nlgeom, dynamic, stretched=True):
+def _system(
+    space,
+    nlgeom,
+    dynamic,
+    stretched=True,
+    *,
+    elm_type="quad4",
+    n_elm_gp=None,
+    density=DENSITY,
+):
     fd.Assembly.delete_memory()
     fd.ModelingSpace(space)
     if space == "3D":
         mesh = fd.mesh.box_mesh(nx=3, ny=3, nz=3, elm_type="hex8")
     else:
-        mesh = fd.mesh.rectangle_mesh(nx=3, ny=3, x_min=1, x_max=2, elm_type="quad4")
+        mesh = fd.mesh.rectangle_mesh(nx=3, ny=3, x_min=1, x_max=2, elm_type=elm_type)
     law = fd.constitutivelaw.ElasticIsotrop(100, 0.2)
-    law.set_density(DENSITY)
+    law.set_density(density)
     assembly = fd.Assembly.create(
-        fd.weakform.StressEquilibrium(law, nlgeom=nlgeom), mesh
+        fd.weakform.StressEquilibrium(law, nlgeom=nlgeom), mesh, n_elm_gp=n_elm_gp
     )
     pb = fd.problem.NonLinear(assembly)
     pb.set_solver("direct_scipy")
@@ -35,13 +44,14 @@ def _system(space, nlgeom, dynamic, stretched=True):
             trial[i * n : (i + 1) * n] = (stretch - 1) * mesh.nodes[:, i]
     pb._dU = trial
     pb.update()
-    return assembly.current.get_global_matrix().toarray()[:n, :n]
+    current = assembly.current
+    return current.get_global_matrix().toarray()[:n, :n], current.get_global_vector()
 
 
 def _mass(space, nlgeom, stretched=True):
     """Total mass in the Newmark system (beta = 1/4): M / (beta dt^2)."""
-    stiffness = _system(space, nlgeom, False, stretched)
-    dynamic = _system(space, nlgeom, True, stretched)
+    stiffness, _ = _system(space, nlgeom, False, stretched)
+    dynamic, _ = _system(space, nlgeom, True, stretched)
     return (dynamic - stiffness).sum() * 0.25 * 0.2**2
 
 
@@ -58,6 +68,29 @@ def test_axisymmetric_mass_does_not_follow_the_volume():
         _mass("2Daxi", "UL", stretched=False), reference_mass, rtol=1e-12
     )
     np.testing.assert_allclose(_mass("2Daxi", "UL"), reference_mass, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "elm_type,n_elm_gp,density",
+    [
+        pytest.param("tri3", 4, DENSITY, id="signed-weights"),
+        pytest.param("quad4", 4, np.arange(1.0, 5.0), id="element-density"),
+        pytest.param("quad4", 9, DENSITY, id="nondefault-quadrature"),
+    ],
+)
+def test_mass_and_inertial_force_match_tl(elm_type, n_elm_gp, density):
+    options = dict(elm_type=elm_type, n_elm_gp=n_elm_gp, density=density)
+    inertia = {}
+    for nlgeom in ("TL", "UL"):
+        stiffness, internal_force = _system("2Dplane", nlgeom, False, **options)
+        tangent, residual = _system("2Dplane", nlgeom, True, **options)
+        inertia[nlgeom] = tangent - stiffness, residual - internal_force
+
+    reference_matrix, reference_force = inertia["TL"]
+    matrix, force = inertia["UL"]
+    assert np.linalg.norm(reference_force) > 0
+    np.testing.assert_allclose(matrix, reference_matrix, rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(force, reference_force, rtol=1e-12, atol=1e-12)
 
 
 def _shell_system(dynamic, stretched):

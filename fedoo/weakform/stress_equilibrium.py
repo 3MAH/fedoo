@@ -682,7 +682,7 @@ class StressEquilibrium(WeakFormBase):
             # d(tau_hat)/dD (Kirchhoff, corotational rate). Convert it to what
             # this configuration integrates.
             if assembly._nlgeom == "TL":
-                # material tangent dS/dE (DsigmaDe_2_DSDE)
+                # material tangent dS/dE (DtauDe_2_DSDE)
                 assembly.sv["TangentMatrix"] = sim.Lt_convert(
                     assembly.sv["TangentMatrix"],
                     assembly.sv["F"],
@@ -1380,8 +1380,8 @@ _CORATES = {
 
 # box tangent of each simcoon corate -> dS/dE (sim.Lt_convert key)
 _BOX_TO_DSDE = {
-    0: "DsigmaDe_JaumannDD_2_DSDE",
-    1: "DsigmaDe_GreenNaghdiDD_2_DSDE",
-    2: "DsigmaDe_2_DSDE",
-    3: "DsigmaDe_2_DSDE",
+    0: "DtauDe_JaumannDD_2_DSDE",
+    1: "DtauDe_GreenNaghdiDD_2_DSDE",
+    2: "DtauDe_2_DSDE",
+    3: "DtauDe_2_DSDE",
 }

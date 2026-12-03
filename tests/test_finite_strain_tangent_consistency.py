@@ -70,7 +70,7 @@ def _sig_to_mat(s):
 
 
 def _box_tangent_pk2_fd_error(call, F):
-    """Rel. error of Lt_convert("DsigmaDe_2_DSDE") vs central FD of S(E).
+    """Rel. error of Lt_convert("DtauDe_2_DSDE") vs central FD of S(E).
 
     ``call(F) -> (s6, sig_mat, Lt)`` is a one-shot material-point umat
     evaluation returning the Cauchy stress (6-vector and matrix) and the
@@ -89,7 +89,7 @@ def _box_tangent_pk2_fd_error(call, F):
         np.asfortranarray(Lt.reshape(6, 6, 1)),
         np.asfortranarray(F.reshape(3, 3, 1)),
         np.asfortranarray(np.asarray(s6).reshape(6, 1)),
-        "DsigmaDe_2_DSDE",
+        "DtauDe_2_DSDE",
     )[:, :, 0]
     h = 1e-7
     fd_mat = np.zeros((6, 6))
@@ -139,7 +139,7 @@ def test_simcoon_exact_log_transport():
     """Check the exact log-box tangent transport required from Simcoon 2.1.
 
     Material-point check: one-shot ELISO at a rotation-free
-    stretched state; the chain umat-box -> Lt_convert("DsigmaDe_2_DSDE") must
+    stretched state; the chain umat-box -> Lt_convert("DtauDe_2_DSDE") must
     match the FD of S(E) to ~1e-9. The first-order (frozen-spin) transport of
     earlier Simcoon versions gives ~2e-3 here.
     """
@@ -192,7 +192,7 @@ def test_simcoon_exact_history_transport():
     Discriminating probe (material point): ONE virgin EPICP increment of
     simple shear gamma = 0.3 (rotation-carrying, plastified, so the box
     tangent is anisotropic while the history is still zero).  The chain
-    umat-box -> Lt_convert("DsigmaDe_2_DSDE") must match the FD of S(E) to
+    umat-box -> Lt_convert("DtauDe_2_DSDE") must match the FD of S(E) to
     ~1e-8.  Without the polar conjugation of the box inside the exact map
     (simcoon <= the 2026-09-01 fix) this sits at ~5e-3 even though
     the rotation-free log transport check passes.

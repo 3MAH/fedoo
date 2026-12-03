@@ -15,7 +15,7 @@ dependencies:
   - python-mumps  # exercises _solver_mumps default path and the
                   # _MumpsFactor reuse adapter, regardless of platform
   - vtk>=9.2
-  - pyvista>=0.42
+  - pyvista>=0.47
   - simcoon>=2.7
   - pytest
   - pytest-xdist
