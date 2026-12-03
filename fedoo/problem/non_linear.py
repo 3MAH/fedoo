@@ -80,7 +80,7 @@ class NonLinear(Problem):
         self.interval_output = -1  # save results every self.interval_output iter or time step if self.save_at_exact_time = True
         self.save_at_exact_time = True
         self.exec_callback_at_each_iter = False
-        self.err_num = 1e-8  # numerical error
+        self.err_num = 1e-8  # numerical error, relative to the simulated time span
 
     def _run_constraint_hook(self, name):
         for bc in self.bc:
@@ -1360,7 +1360,9 @@ class NonLinear(Problem):
 
         restart = False  # bool to know if the iteration is another attempt
 
-        while self.time < self.tmax - self.err_num:
+        # a fixed absolute tolerance would swallow steps of a very short analysis
+        time_tol = self.err_num * abs(self.tmax - self.t0)
+        while self.time < self.tmax - time_tol:
             save_results = (self.time == next_time) or (
                 self.save_at_exact_time == False and self.__iter % interval_output == 0
             )
@@ -1369,7 +1371,7 @@ class NonLinear(Problem):
             if self.time == next_time:
                 # self.save_at_exact_time should be True
                 next_time = next_time + interval_output
-                if next_time > self.tmax - self.err_num:
+                if next_time > self.tmax - time_tol:
                     next_time = self.tmax
 
             # keep the time step of the increment that has just been completed:
@@ -1378,7 +1380,7 @@ class NonLinear(Problem):
             self._dtime_prev = self.dtime
 
             if (
-                self.time + dt > next_time - self.err_num
+                self.time + dt > next_time - time_tol
             ):  # if dt is too high, it is reduced to reach next_time
                 self.dtime = next_time - self.time
             else:
