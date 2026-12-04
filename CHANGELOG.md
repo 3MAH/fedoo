@@ -171,6 +171,14 @@ Known gaps and planned work, not yet in a release. An item moves to
 
 ### Fixed
 
+- **``assembly.sv["HeatSourceConverged"]`` of a coupled material** was
+  replaced by the heat source of a null step when a commit closed no
+  increment, as at the start of a second ``nlsolve``. It now keeps the source
+  of the last solved increment.
+- **``assembly.sv["HeatFlux"]`` in small strain.** The heat flux was only
+  stored by the reference-configuration form of the heat equation: asking for
+  it as an output of a small-strain problem raised ``NameError``. It is now
+  stored for every heat equation, coupled or not.
 - **Anisotropic conductivity in the reference form of the heat equation** is
   objective: the conductivity is a material tensor in the reference axes that
   follows the rotation of the body, `K0 = J U^-1 k U^-1`, with its exact

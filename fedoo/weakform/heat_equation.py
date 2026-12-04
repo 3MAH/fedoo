@@ -294,6 +294,7 @@ class HeatEquation(WeakFormBase):
             ]
         else:
             assembly.sv["TempGradient"] = [0 for operator in self.__op_grad_temp]
+        self._set_heat_flux(assembly, pb)
 
     def update(self, assembly, pb):
         assembly.sv["TempGradient"] = [
@@ -302,6 +303,18 @@ class HeatEquation(WeakFormBase):
             else assembly.get_gp_results(operator, pb.get_dof_solution())
             for operator in self.__op_grad_temp
         ]
+        self._set_heat_flux(assembly, pb)
+
+    def _set_heat_flux(self, assembly, pb):
+        """Store ``-k grad(T)``; the reference form stores its own fluxes."""
+        if _finite_heat(assembly, pb, self.nlgeom, self.constitutivelaw):
+            return
+        K = self.constitutivelaw.thermal_conductivity
+        gradient = assembly.sv["TempGradient"]
+        zero = np.zeros(assembly.n_gauss_points)
+        assembly.sv["HeatFlux"] = np.array(
+            [zero - sum(K[i][j] * gradient[j] for j in range(3)) for i in range(3)]
+        )
 
     def _consistent_capacity(self, assembly, pb):
         """Consistent ``rho c_p (T - T_n) / dt`` that the lumped storage replaces."""
