@@ -6,7 +6,7 @@ from scipy import sparse
 from fedoo.core._sparsematrix import RowBlocMatrix
 from fedoo.core._sparsematrix import _BlocSparse as BlocSparse
 from fedoo.core.assembly_sum import AssemblySum
-from fedoo.core.base import AssemblyBase
+from fedoo.core.base import AssemblyBase, InvalidKinematicStateError
 from fedoo.core.mesh import Mesh
 from fedoo.core.weakform import WeakFormBase, _AssemblyOptions, WeakFormSum
 from fedoo.lib_elements.element_list import (
@@ -278,6 +278,7 @@ class Assembly(AssemblyBase):
                 self.global_matrix = 0
             if compute != "matrix":
                 self.global_vector = 0
+                self._add_nodal_vector()
             return
 
         mat_gaussian_quadrature = self._get_gaussian_quadrature_mat()
@@ -492,6 +493,14 @@ class Assembly(AssemblyBase):
                             wf.op[ii + 1].ordre,
                             wf.op_vir[ii + 1].u,
                         ]  # True if factorization is possible with next op
+                        if change_mat_lumping:
+                            # a lumped term cannot share the matrix of a consistent one
+                            factWithNextOp = factWithNextOp and (
+                                mat_lumping
+                                == self.weakform._list_mat_lumping[
+                                    sorted_indices[ii + 1]
+                                ]
+                            )
                         if factWithNextOp:
                             if listMatvir is None:
                                 listMatvir = [
@@ -578,6 +587,7 @@ class Assembly(AssemblyBase):
                     self.global_vector = mat_change_of_basis.T * VV
                 else:
                     self.global_vector = VV  # numpy array
+                self._add_nodal_vector()
 
             if self._saved_bloc_structure is None:
                 self._saved_bloc_structure = MM.get_BlocStructure()
@@ -1149,6 +1159,41 @@ class Assembly(AssemblyBase):
             self.compute_elementary_operators()
         return self.mesh._saved_gaussian_quadrature_mat[cache_key]
 
+    def get_reference_measure_ratio(self):
+        """Return the reference-to-current integration measure ratio.
+
+        On a deformed assembly (typically ``assembly.current`` in UL),
+        return ``dμ0/dμ`` as an array in assembly Gauss-point order. The
+        measure is length, area, or volume according to the mesh geometry.
+        For axisymmetric meshes it is the meridional area, with the radial
+        factor supplied by the weak form. On a reference assembly return 1.0.
+        """
+        reference = getattr(self, "_reference_assembly", None)
+        if reference is None:
+            return 1.0
+
+        current_quadrature = self._get_gaussian_quadrature_mat()
+        reference_quadrature = reference._get_gaussian_quadrature_mat()
+        # The CSR matrices contain only diagonal entries. A missing entry
+        # indicates a vanishing integration measure.
+        if (
+            current_quadrature.nnz != current_quadrature.shape[0]
+            or reference_quadrature.nnz != reference_quadrature.shape[0]
+        ):
+            raise InvalidKinematicStateError(
+                "Reference integration requires nonzero measures."
+            )
+
+        # The same quadrature weights occur in both diagonals and cancel,
+        # including the negative weights of some simplex rules.
+        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+            ratio = reference_quadrature.data / current_quadrature.data
+        if np.any(~np.isfinite(ratio)) or np.any(ratio <= 0):
+            raise InvalidKinematicStateError(
+                "Invalid reference-to-current measure ratio."
+            )
+        return ratio
+
     def _get_associated_variables(
         self,
     ):  # associated variables (rotational dof for C1 elements) of elm_type
@@ -1341,6 +1386,66 @@ class Assembly(AssemblyBase):
 
         return matrix
 
+    def _add_nodal_vector(self):
+        """Add the nodal vector of the weak form to the assembled one."""
+        get_nodal_vector = getattr(self.weakform, "get_nodal_vector", None)
+        if get_nodal_vector is None:
+            return
+        nodal = get_nodal_vector(self, self._pb)
+        if np.isscalar(nodal) and nodal == 0:
+            return
+        # global_vector holds minus the internal forces, as the weak equation
+        if np.isscalar(self.global_vector):
+            self.global_vector = -np.asarray(nodal, dtype=float)
+        else:
+            self.global_vector[: len(nodal)] -= nodal
+
+    def lumped_operator_apply(self, wf, nodal_vector):
+        """Apply the row-sum lumped matrix of a bilinear operator to a vector.
+
+        The lumped matrix of each term is diagonal, with the sum of the rows
+        of its consistent matrix: this is the product computed by the assembly
+        for a weak form using ``mat_lumping``, without building the matrix.
+
+        Parameters
+        ----------
+        wf : DiffOp
+            Bilinear operator (terms without trial function are ignored).
+        nodal_vector : array_like
+            One value per variable and node, in the global DOF order.
+
+        Returns
+        -------
+        numpy.ndarray
+            Nodal vector with one value per variable and node.
+        """
+        mat_change_of_basis = self.get_change_of_basis_mat()
+        if not (np.isscalar(mat_change_of_basis) and mat_change_of_basis == 1):
+            raise NotImplementedError(
+                "A lumped operator is not available with a change of basis."
+            )
+        n_nodes = self.mesh.n_nodes
+        weights = self._get_gaussian_quadrature_mat().data
+        nodal_vector = np.asarray(nodal_vector, dtype=float)
+        ones = np.ones(n_nodes)
+        result = np.zeros(self.space.nvar * n_nodes)
+        for op, op_vir, coef in zip(wf.op, wf.op_vir, wf.coef):
+            if np.isscalar(op) and op == 1:
+                continue
+            mat = self._get_elementary_operator(op)
+            mat_vir = self._get_elementary_operator(op_vir)
+            if len(mat) != 1 or len(mat_vir) != 1:
+                raise NotImplementedError(
+                    "A lumped operator is not available for associated variables."
+                )
+            if not (np.isscalar(coef) or len(coef) == 1):
+                coef = self.mesh.data_to_gausspoint(coef[:], self.n_elm_gp)
+            diagonal = mat_vir[0].T @ (weights * coef * (mat[0] @ ones))
+            rows = slice(op_vir.u * n_nodes, (op_vir.u + 1) * n_nodes)
+            cols = slice(op.u * n_nodes, (op.u + 1) * n_nodes)
+            result[rows] += diagonal * nodal_vector[cols]
+        return result
+
     def operator_apply(self, wf, nodal_vector, use_local_dof=False):
         """Apply a discrete nodal vector to the trial space of a bilinear operator.
 
@@ -1434,7 +1539,8 @@ class Assembly(AssemblyBase):
                 new_wf.coef.append(wf.coef[ii] * gp_values)
             else:  # coef is an array. convert to gp if needed.
                 new_wf.coef.append(
-                    self.mesh.data_to_gausspoint(wf.coef[ii][:]) * gp_values
+                    self.mesh.data_to_gausspoint(wf.coef[ii][:], self.n_elm_gp)
+                    * gp_values
                 )
 
         return new_wf

@@ -81,10 +81,6 @@ def initialize_thermal_state(material, assembly, pb):
         and "DispX" not in assembly.space.list_variables()
         and getattr(assembly, "_thermal_nlgeom", None) is not False
     )
-    if finite and getattr(material, "thermal", None) is None:
-        raise NotImplementedError(
-            "Simcoon thermo-mechanical materials currently require small strain."
-        )
     if finite and getattr(assembly, "_corate", None) not in (None, "log", "log_r"):
         raise NotImplementedError(
             "Finite thermoelasticity uses the total logarithmic energy; use log_r."
@@ -96,6 +92,12 @@ def initialize_thermal_state(material, assembly, pb):
     if material.local_frame is not None:
         raise NotImplementedError(
             "Coupled thermal materials currently use global axes."
+        )
+    if "Temp" in assembly.space.list_variables() and np.isscalar(pb.get_dof_solution()):
+        # the nodes would start from 0 K and the law from its reference
+        raise ValueError(
+            "Thermo-mechanical coupling requires an initial Temp field in "
+            "kelvin: set it before solving, e.g. pb.set_dof('Temp', 293.15)."
         )
     integrator = pb.time_integrators.get(SECOND_ORDER)
     if getattr(integrator, "is_explicit", False):
@@ -132,6 +134,7 @@ def initialize_thermal_state(material, assembly, pb):
         F = deformation_gradient(assembly)[0]
         strain = sim.Log_strain(np.asfortranarray(F.transpose(1, 0, 2)), True, False)
         assembly.sv["_TM_LogStrain"] = strain
+        assembly.sv["_TM_FStart"] = np.array(F, order="F")
     else:
         assembly.sv["Strain"] = StrainTensorList(strain)
     assembly.sv["Temp"] = temperature
@@ -144,3 +147,5 @@ def commit_thermal_fields(assembly):
         assembly.sv.get("_TM_LogStrain", assembly.sv["Strain"])
     ).copy()
     assembly.sv["_TM_TempStart"] = np.asarray(assembly.sv["Temp"]).copy()
+    if "_TM_FStart" in assembly.sv:
+        assembly.sv["_TM_FStart"] = np.array(assembly.sv["F"], order="F")

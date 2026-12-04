@@ -23,21 +23,16 @@ class ElasticIsotrop(ElasticAnisotropic):
         The Poisson Ratio of the elastic isotropic material
     name: str, optional
         The name of the constitutive law
-    thermal: ThermalProperties, optional
-        Optional thermal expansion, conductivity, capacity and density. Can
-        also be attached using ``set_thermal_properties`` before the weakforms.
     """
 
     is_isotropic = True
 
-    def __init__(self, E, nu, name="", *, thermal=None):
+    def __init__(self, E, nu, name=""):
         Mechanical3D.__init__(self, name=name)  # heritage
         self.E = E
         """Young Modulus of the material"""
         self.nu = nu
         """Poisson Ratio of the material """
-        if thermal is not None:
-            self.set_thermal_properties(thermal)
 
     def get_tangent_matrix(
         self, assembly, dimension=None
@@ -60,6 +55,9 @@ class ElasticIsotrop(ElasticAnisotropic):
             H[0, 1] = nu * E / (1 - nu**2)
             H[3, 3] = 0.5 * E / (1 + nu)
             H[1, 0] = H[0, 1]  # symétrie
+        elif dimension == "1Dstress":
+            # uniaxial stress (beam fibers): only sigma_11 = E eps_11
+            H[0, 0] = E
         else:
             H[0, 0] = H[1, 1] = H[2, 2] = E * (
                 1.0 / (1 + nu) + nu / ((1.0 + nu) * (1 - 2 * nu))

@@ -63,6 +63,8 @@ Examples by weak form:
 * :py:class:`HeatEquation`:
   :ref:`sphx_glr_examples_thermal_thermal_conduction_2d.py`,
   :ref:`sphx_glr_examples_thermal_thermal_conduction_3d.py`,
+  :ref:`sphx_glr_examples_thermal_thermomechanical_monolithic.py`
+  (see :doc:`/thermomechanical`),
   :ref:`sphx_glr_examples_thermal_thermomechanical_weak_coupling_3d.py`.
 * :py:class:`PoroMechanics` and :py:class:`PoroMechanicsSimple`:
   :ref:`sphx_glr_examples_poromechanics_terzaghi_1d.py`.

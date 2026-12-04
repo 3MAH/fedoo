@@ -148,11 +148,11 @@ class HeatEquation(WeakFormBase):
           soon as the mechanics is in finite strain (or an ``F`` field is
           supplied in ``assembly.sv``). An uncoupled thermal material keeps
           the heat equation of the small-strain case, also next to
-          finite-strain mechanics: it is integrated on the configuration of
-          the assembly (reference with TL mechanics, current with UL
-          mechanics in the same assembly, so the two differ by the volume
-          change). It uses the reference-configuration form only in a
-          heat-only assembly given an ``F`` field.
+          finite-strain mechanics: it is written on the reference
+          configuration, with the conductivity and the capacity of the
+          undeformed body, and is the same next to TL and UL mechanics. It
+          uses the reference conductivity below only in a heat-only
+          assembly given an ``F`` field.
         * True or 'TL': reference integration with the reference
           conductivity :math:`J \\mathbf{U}^{-1} \\mathbf{k}
           \\mathbf{U}^{-1}`, a consistent capacity and a nonsymmetric
@@ -164,6 +164,28 @@ class HeatEquation(WeakFormBase):
           conductivity must be a constant scalar or :math:`3 \\times 3`
           tensor.
         * False: undeformed heat equation.
+    lumped_capacity: None or bool, optional
+        Row-sum lumped heat capacity, acting on the nodal temperatures in the
+        tangent matrix and in the residual alike. A lumped capacity keeps the
+        temperatures within their physical bounds under a thermal shock for
+        linear elements, whereas a consistent one undershoots when the time
+        step is below :math:`\\rho c h^2 / (6 k)` (``h`` being the element
+        size). Elements whose row sums are not all positive (``quad8``,
+        ``hex20``, ``tri6``, ``tet10``) keep the consistent capacity, with a
+        ``UserWarning``.
+
+        * None (default): lumped for an uncoupled thermal material (outside
+          the reference-configuration form), consistent for a thermo-mechanical
+          material, whose capacity is integrated by the law at the Gauss
+          points.
+        * True with a thermo-mechanical material: the term
+          :math:`(\\mathbf{M}_L - \\mathbf{M}_C)(T - T_n)/\\Delta t` is added
+          to the heat equation, with the constant capacity
+          :math:`\\rho c_p` of the material per unit reference volume. Only
+          this constant part of the storage of the law is lumped: Simcoon
+          stores :math:`\\rho c_p (T - T_n)` per increment, so the lumping
+          is complete, except for the phase-dependent capacity of the shape
+          memory alloy laws, which keeps its consistent variation.
 
     Notes
     -----
@@ -176,7 +198,14 @@ class HeatEquation(WeakFormBase):
     solved without coupling terms and a ``UserWarning`` is emitted.
     """
 
-    def __init__(self, thermal_constitutivelaw, name="", nlgeom=None, space=None):
+    def __init__(
+        self,
+        thermal_constitutivelaw,
+        name="",
+        nlgeom=None,
+        space=None,
+        lumped_capacity=None,
+    ):
         if isinstance(thermal_constitutivelaw, str):
             thermal_constitutivelaw = ConstitutiveLaw.get_all()[thermal_constitutivelaw]
 
@@ -220,12 +249,15 @@ class HeatEquation(WeakFormBase):
             nlgeom=nlgeom,
             space=self.space,
         )
-        # Coupled Newton blocks use a consistent capacity: the GP residual
-        # must have the same derivative as the assembled storage operator.
-        self.storage.assembly_options["mat_lumping"] = not getattr(
-            thermal_constitutivelaw, "is_thermomechanical", False
-        )
-        if getattr(thermal_constitutivelaw, "thermal_storage", None) == "included":
+        coupled = getattr(thermal_constitutivelaw, "is_thermomechanical", False)
+        if lumped_capacity is None:
+            # a coupled law integrates its capacity at the Gauss points
+            lumped_capacity = not coupled
+        self.storage.assembly_options["mat_lumping"] = bool(lumped_capacity)
+        # storage held by the law: lumping replaces its constant rho*c_p part
+        included = getattr(thermal_constitutivelaw, "thermal_storage", None)
+        self._lumping_correction = bool(lumped_capacity) and included == "included"
+        if included == "included" and not self._lumping_correction:
             self.storage = None
 
         # self.__nlgeom = nlgeom #geometric non linearities
@@ -239,8 +271,10 @@ class HeatEquation(WeakFormBase):
             assembly.sv["F"] = np.repeat(
                 np.eye(3)[:, :, None], assembly.n_gauss_points, axis=2
             )
-        if self.storage is not None and _finite_heat(
-            assembly, pb, self.nlgeom, self.constitutivelaw
+        if (
+            self.storage is not None
+            and not self._lumping_correction
+            and _finite_heat(assembly, pb, self.nlgeom, self.constitutivelaw)
         ):
             self.storage.assembly_options["mat_lumping"] = False
         if getattr(self.constitutivelaw, "thermal_storage", None) == "included":
@@ -266,23 +300,39 @@ class HeatEquation(WeakFormBase):
             for operator in self.__op_grad_temp
         ]
 
+    def _consistent_capacity(self, assembly, pb):
+        """Consistent ``rho c_p (T - T_n) / dt`` that the lumped storage replaces."""
+        if not self._lumping_correction or pb.dtime == 0:
+            return 0
+        delta = np.asarray(assembly.sv["Temp"]) - assembly.sv["_TM_TempStart"]
+        capacity = self.storage.get_weak_equation(assembly, pb)
+        if np.any(delta):
+            capacity = capacity + self.storage.get_weak_equation_for_value(
+                assembly, pb, delta
+            )
+        return (1.0 / pb.dtime) * capacity
+
     def get_weak_equation(self, assembly, pb):
         if _finite_heat(assembly, pb, self.nlgeom, self.constitutivelaw):
             return self._get_reference_equation(assembly, pb)
         K = self.constitutivelaw.thermal_conductivity
 
+        op_grad, op_grad_vir = self.__op_grad_temp, self.__op_grad_temp_vir
+        weight = reference_volume_weight(assembly)
+        if not np.isscalar(weight):
+            # updated mesh (UL mechanics): reference gradients and measure,
+            # so that the equation is the one assembled next to TL mechanics
+            F = deformation_gradient(assembly)[0]
+            op_grad = reference_derivatives(assembly, "Temp", F)
+            op_grad_vir = [0 if op == 0 else op.virtual for op in op_grad]
+
         diff_op = sum(
             [
                 0
-                if self.__op_grad_temp_vir[i] == 0
-                else self.__op_grad_temp_vir[i]
+                if op_grad_vir[i] == 0
+                else op_grad_vir[i]
                 * sum(
-                    [
-                        0
-                        if self.__op_grad_temp[j] == 0
-                        else self.__op_grad_temp[j] * K[i][j]
-                        for j in range(3)
-                    ]
+                    [0 if op_grad[j] == 0 else op_grad[j] * K[i][j] for j in range(3)]
                 )
                 for i in range(3)
             ]
@@ -293,8 +343,8 @@ class HeatEquation(WeakFormBase):
         diff_op += sum(
             [
                 0
-                if self.__op_grad_temp_vir[i] == 0
-                else self.__op_grad_temp_vir[i]
+                if op_grad_vir[i] == 0
+                else op_grad_vir[i]
                 * sum(
                     [
                         temp_grad[j] * K[i][j]
@@ -323,7 +373,9 @@ class HeatEquation(WeakFormBase):
                     for i in range(6)
                     if strain[i] != 0
                 )
-        return diff_op
+        if not np.isscalar(weight):
+            diff_op = diff_op * weight
+        return diff_op - self._consistent_capacity(assembly, pb)
 
     def _get_reference_equation(self, assembly, pb):
         F, inverse, J = deformation_gradient(assembly)
@@ -375,7 +427,9 @@ class HeatEquation(WeakFormBase):
         assembly.sv["ReferenceHeatFlux"] = -flux
         # spatial flux q = F Q / J
         assembly.sv["HeatFlux"] = -np.einsum("iAn,An->in", F, flux) / J
-        return diff_op * reference_volume_weight(assembly)
+        return diff_op * reference_volume_weight(assembly) - self._consistent_capacity(
+            assembly, pb
+        )
 
     @property
     def nlgeom(self):
@@ -430,8 +484,8 @@ class HeatCapacity(WeakFormBase):
 
     def get_weak_equation(self, assembly, pb):
         rho_c = self.constitutivelaw.density * self.constitutivelaw.specific_heat
-        if _finite_heat(assembly, pb, self.nlgeom, self.constitutivelaw):
-            rho_c *= reference_volume_weight(assembly)
+        # reference measure on an updated mesh (unity otherwise)
+        rho_c = rho_c * reference_volume_weight(assembly)
 
         op_temp = self.space.variable(
             "Temp"
@@ -441,10 +495,20 @@ class HeatCapacity(WeakFormBase):
     def get_storage_value(self, assembly, pb):
         return assembly.sv["Temp"]
 
+    def get_nodal_storage_value(self, assembly, pb):
+        """Nodal temperatures in the global DOF layout (0 before a solution)."""
+        if np.isscalar(pb.get_dof_solution()):
+            return 0
+        n_nodes = assembly.mesh.n_nodes
+        rank = self.space.variable_rank("Temp")
+        value = np.zeros(self.space.nvar * n_nodes)
+        value[rank * n_nodes : (rank + 1) * n_nodes] = pb.get_temp()
+        return value
+
     def get_weak_equation_for_value(self, assembly, pb, value):
         rho_c = self.constitutivelaw.density * self.constitutivelaw.specific_heat
-        if _finite_heat(assembly, pb, self.nlgeom, self.constitutivelaw):
-            rho_c *= reference_volume_weight(assembly)
+        # reference measure on an updated mesh (unity otherwise)
+        rho_c = rho_c * reference_volume_weight(assembly)
         return rho_c * self.space.variable("Temp").virtual * value
 
     @property

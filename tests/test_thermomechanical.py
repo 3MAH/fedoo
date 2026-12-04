@@ -7,20 +7,27 @@ import fedoo as fd
 from fedoo.core.assembly import Assembly
 
 
-def _native_elastic(kind, thermal=None):
-    if kind == "isotropic":
-        return fd.constitutivelaw.ElasticIsotrop(100, 0.2, thermal=thermal)
-    if kind == "orthotropic":
-        return fd.constitutivelaw.ElasticOrthotropic(
-            150, 100, 90, 30, 35, 40, 0.2, 0.15, 0.25, thermal=thermal
-        )
-    if kind == "anisotropic":
-        rng = np.random.default_rng(27)
-        A = rng.normal(size=(6, 6))
-        H = 20 * (A @ A.T + np.eye(6))
-        return fd.constitutivelaw.ElasticAnisotropic(H, thermal=thermal)
-    return fd.constitutivelaw.CompositeUD(
-        Vf=0.4, E_f=200, E_m=50, angle=25, thermal=thermal
+# thermal props of umat_T, [rho, c_p, ...], and the number of state variables
+LAWS = {
+    "ELISO": ([1, 2, 100, 0.2, 0.001], 1),
+    # axis, EL, ET, nuTL, nuTT, GLT, alphaL, alphaT
+    "ELIST": ([1, 2, 1, 150, 100, 0.2, 0.25, 35, 0.001, 0.002], 1),
+    # Ex, Ey, Ez, nuxy, nuxz, nuyz, Gxy, Gxz, Gyz, alphax, alphay, alphaz
+    "ELORT": (
+        [1, 2, 150, 100, 90, 0.2, 0.15, 0.25, 40, 35, 30, 0.001, 0.002, 0.003],
+        1,
+    ),
+}
+
+
+def _law(umat="ELISO", reference_temperature=300, conductivity=1):
+    props, n_statev = LAWS[umat]
+    return fd.constitutivelaw.SimcoonThermoMechanical(
+        umat,
+        props,
+        conductivity,
+        n_statev=n_statev,
+        reference_temperature=reference_temperature,
     )
 
 
@@ -28,13 +35,7 @@ def _model(material=None, heat_first=False, dynamic=False):
     fd.ModelingSpace("2Dplane")
     mesh = fd.mesh.rectangle_mesh(nx=3, ny=2, elm_type="quad4")
     if material is None:
-        material = fd.constitutivelaw.ElasticIsotrop(
-            100,
-            0.2,
-            thermal=fd.constitutivelaw.ThermalProperties(
-                1, 2, 1, alpha=0.001, reference_temperature=300
-            ),
-        )
+        material = _law()
     mechanical = fd.weakform.StressEquilibrium(material)
     thermal = fd.weakform.HeatEquation(material)
     wf = thermal + mechanical if heat_first else mechanical + thermal
@@ -50,21 +51,9 @@ def _model(material=None, heat_first=False, dynamic=False):
 
 @pytest.mark.parametrize("heat_first", [False, True])
 @pytest.mark.parametrize("dynamic", [False, True])
-@pytest.mark.parametrize(
-    "kind", ["isotropic", "orthotropic", "anisotropic", "composite"]
-)
-def test_all_coupled_blocks_match_residual_derivatives(heat_first, dynamic, kind):
-    material = _native_elastic(
-        kind,
-        fd.constitutivelaw.ThermalProperties(
-            1,
-            2,
-            1,
-            alpha=[0.001, 0.002, 0.003, 0.0003, 0, 0],
-            reference_temperature=300,
-        ),
-    )
-    pb, assembly, _ = _model(material, heat_first=heat_first, dynamic=dynamic)
+@pytest.mark.parametrize("umat", ["ELISO", "ELIST", "ELORT"])
+def test_all_coupled_blocks_match_residual_derivatives(heat_first, dynamic, umat):
+    pb, assembly, _ = _model(_law(umat), heat_first=heat_first, dynamic=dynamic)
     assert isinstance(assembly, Assembly)  # one material history, not an AssemblySum
     pb.initialize()
     pb.dtime = 0.1
@@ -113,10 +102,20 @@ def test_adiabatic_thermoelastic_heating_and_rollback():
     pb.bc.add("Dirichlet", nodes, "DispY", 0.0)
     _field_criterion(pb)
     pb.nlsolve(dt=0.05, tmax=0.1, update_dt=False, print_info=0)
-    C = material.get_tangent_matrix(assembly)
-    beta = C @ np.array([material.alpha] * 3 + [0.0] * 3)
-    expected = 300 - 300 * beta[0] * 0.01 / (material.density * material.specific_heat)
-    np.testing.assert_allclose(pb.get_temp(), expected, atol=1e-10)
+    # umat_T keeps the entropy rho c_p ln(T/T0) + alpha tr(sigma) of each
+    # step: rho c_p ln(T/T_start) + 3 K alpha (d_eps - 3 alpha dT) = 0.
+    rho, c_p, E, nu, alpha = LAWS["ELISO"][0]
+    bulk = E / (3 * (1 - 2 * nu))
+    expected = 300.0
+    for _ in range(2):
+        start = expected
+        for _ in range(50):  # scalar Newton
+            residual = rho * c_p * np.log(expected / start) + 3 * bulk * alpha * (
+                0.005 - 3 * alpha * (expected - start)
+            )
+            expected -= residual / (rho * c_p / expected - 9 * bulk * alpha**2)
+    assert expected < 300
+    np.testing.assert_allclose(pb.get_temp(), expected, atol=1e-9)
     saved = pb.get_temp().copy()
     pb._dU = np.ones(pb.n_dof) * 0.1
     pb.update()
@@ -127,24 +126,11 @@ def test_adiabatic_thermoelastic_heating_and_rollback():
     assert max(pb.nr_errors.values()) < 1
 
 
-@pytest.mark.parametrize("simcoon", [False, True])
-def test_uniform_heat_input_does_not_double_count_capacity(simcoon):
+def test_uniform_heat_input_does_not_double_count_capacity():
     capacity = 2.0
-    if simcoon:
-        material = fd.constitutivelaw.SimcoonThermoMechanical(
-            "ELISO",
-            [1, capacity, 100, 0.2, 0],
-            1,
-            reference_temperature=300,
-        )
-    else:
-        material = fd.constitutivelaw.ElasticIsotrop(
-            100,
-            0.2,
-            thermal=fd.constitutivelaw.ThermalProperties(
-                1, capacity, 1, alpha=0, reference_temperature=300
-            ),
-        )
+    material = fd.constitutivelaw.SimcoonThermoMechanical(
+        "ELISO", [1, capacity, 100, 0.2, 0], 1, reference_temperature=300
+    )
     pb, assembly, _ = _model(material)
     pb.bc.add("Dirichlet", np.arange(pb.mesh.n_nodes), "Disp", 0)
     # Unit square, constant integrated heat input: Q*dt = C*delta_T.
@@ -167,13 +153,7 @@ def test_uniform_heat_input_does_not_double_count_capacity(simcoon):
 
 
 def test_prescribed_temperature_mechanics_and_separate_thermal_problem():
-    material = fd.constitutivelaw.ElasticIsotrop(
-        100,
-        0.2,
-        thermal=fd.constitutivelaw.ThermalProperties(
-            1, 2, 1, alpha=0.001, reference_temperature=300
-        ),
-    )
+    material = _law()
     fd.ModelingSpace("2Dplane")
     mesh = fd.mesh.rectangle_mesh(nx=3, ny=2, elm_type="quad4")
     assembly = fd.Assembly.create(fd.weakform.StressEquilibrium(material), mesh)
@@ -182,13 +162,13 @@ def test_prescribed_temperature_mechanics_and_separate_thermal_problem():
     pb.set_solver("direct_scipy")
     pb.bc.add("Dirichlet", np.arange(mesh.n_nodes), "Disp", 0)
     pb.nlsolve(dt=0.1, tmax=0.1, print_info=0)
-    beta = material.get_tangent_matrix(assembly) @ np.array([0.001] * 3 + [0] * 3)
-    np.testing.assert_allclose(
-        assembly.sv["Stress"].asarray(),
-        -10 * beta[:, None] * np.ones((1, assembly.n_gauss_points)),
-    )
+    beta = 100 * 0.001 / (1 - 2 * 0.2)
+    stress = assembly.sv["Stress"].asarray()
+    np.testing.assert_allclose(stress[:3], -10 * beta, rtol=1e-10)
+    np.testing.assert_allclose(stress[3:], 0, atol=1e-12)
 
     fd.ModelingSpace("2Dplane")
+    material = _law()
     thermal = fd.Assembly.create(fd.weakform.HeatEquation(material), mesh)
     heat = fd.problem.NonLinear(thermal)
     heat.set_solver("direct_scipy")
@@ -290,50 +270,6 @@ def test_simcoon_temperature_initialization_at_time_zero_is_preserved():
     np.testing.assert_allclose(assembly.sv["Stress"].asarray()[:3], -5 / 6, atol=1e-12)
 
 
-def test_weak_coupling_matches_monolithic_without_thermal_feedback():
-    material = fd.constitutivelaw.ElasticIsotrop(
-        100,
-        0.2,
-        thermal=fd.constitutivelaw.ThermalProperties(
-            1, 2, 1, alpha=0.001, reference_temperature=300, coupling=False
-        ),
-    )
-    mono, _, _ = _model(material)
-    mesh = mono.mesh
-    left, right = mesh.find_nodes("X", 0), mesh.find_nodes("X", 1)
-    mono.bc.add("Dirichlet", left, "Disp", 0)
-    for nodes, value in ((left, 300), (right, 310)):
-        mono.bc.add("Dirichlet", nodes, "Temp", value, start_value=300)
-    _field_criterion(mono)
-    mono.nlsolve(dt=0.05, tmax=0.1, update_dt=False, print_info=0)
-
-    fd.ModelingSpace("2Dplane")
-    heat_assembly = fd.Assembly.create(fd.weakform.HeatEquation(material), mesh)
-    heat = fd.problem.NonLinear(heat_assembly)
-    heat.set_solver("direct_scipy")
-    heat.set_dof("Temp", 300)
-    heat.set_time_integrator(fd.time.FIRST_ORDER, fd.time.BackwardEuler())
-    for nodes, value in ((left, 300), (right, 310)):
-        heat.bc.add("Dirichlet", nodes, "Temp", value, start_value=300)
-    heat.set_nr_criterion("Fields", fields={"Temp": {"atol": 1e-9}})
-    heat.nlsolve(dt=0.05, tmax=0.1, update_dt=False, print_info=0)
-    np.testing.assert_allclose(mono.get_temp(), heat.get_temp(), atol=1e-10)
-
-    fd.ModelingSpace("2Dplane")
-    mechanical_assembly = fd.Assembly.create(
-        fd.weakform.StressEquilibrium(material), mesh
-    )
-    mechanical_assembly.sv["Temp"] = heat_assembly.convert_data(
-        heat.get_temp(), "Node", "GaussPoint"
-    )
-    mechanical = fd.problem.NonLinear(mechanical_assembly)
-    mechanical.set_solver("direct_scipy")
-    mechanical.bc.add("Dirichlet", left, "Disp", 0)
-    mechanical.set_nr_criterion("Fields", fields={"Disp": {"atol": 1e-9}})
-    mechanical.nlsolve(dt=0.1, tmax=0.1, update_dt=False, print_info=0)
-    np.testing.assert_allclose(mono.get_disp(), mechanical.get_disp(), atol=1e-10)
-
-
 def test_guarded_modes_and_invalid_field_tolerances():
     pb, _, material = _model()
     for fields in ({"Temp": {"atol": -1}}, {"Temp": {"rtol": None}}, {"Temp": {}}):
@@ -360,22 +296,12 @@ def test_fields_with_blocked_temperature_work_with_infinity_norm():
     assert pb.compute_nr_error() == 0
 
 
-@pytest.mark.parametrize("simcoon", [False, True])
-def test_three_dimensional_stress_free_thermal_expansion(simcoon):
+@pytest.mark.parametrize("umat", ["ELISO", "ELIST", "ELORT"])
+def test_three_dimensional_stress_free_thermal_expansion(umat):
+    """Principal expansion coefficients of the law along the global axes."""
     fd.ModelingSpace("3D")
     mesh = fd.mesh.box_mesh(nx=2, ny=2, nz=2, elm_type="hex8")
-    if simcoon:
-        material = fd.constitutivelaw.SimcoonThermoMechanical(
-            "ELISO", [1, 2, 100, 0.2, 0.001], 1
-        )
-    else:
-        material = fd.constitutivelaw.ElasticIsotrop(
-            100,
-            0.2,
-            thermal=fd.constitutivelaw.ThermalProperties(
-                1, 2, 1, alpha=0.001, reference_temperature=300
-            ),
-        )
+    material = _law(umat)
     assembly = fd.Assembly.create(
         fd.weakform.StressEquilibrium(material) + fd.weakform.HeatEquation(material),
         mesh,
@@ -389,7 +315,13 @@ def test_three_dimensional_stress_free_thermal_expansion(simcoon):
         pb.bc.add("Dirichlet", mesh.find_nodes(axis, 0), "Disp" + axis, 0)
     pb.bc.add("Dirichlet", np.arange(mesh.n_nodes), "Temp", 310, start_value=300)
     pb.nlsolve(dt=0.1, tmax=0.1, print_info=0)
-    np.testing.assert_allclose(pb.get_disp(), 0.01 * mesh.nodes.T, atol=1e-10)
+    alpha = {
+        "ELISO": [0.001, 0.001, 0.001],
+        "ELIST": [0.001, 0.002, 0.002],  # axis 1 is the longitudinal one
+        "ELORT": [0.001, 0.002, 0.003],
+    }[umat]
+    expected = np.asarray(alpha)[:, None] * 10 * mesh.nodes.T
+    np.testing.assert_allclose(pb.get_disp(), expected, atol=1e-10)
     np.testing.assert_allclose(assembly.sv["Stress"].asarray(), 0, atol=1e-10)
 
 
@@ -403,99 +335,32 @@ def test_fields_reject_mpc_that_mixes_thermal_and_mechanical_units():
         pb.compute_nr_error()
 
 
-def test_volumetric_heat_input_with_zero_external_force():
-    material = fd.constitutivelaw.ElasticIsotrop(
-        100,
-        0.2,
-        thermal=fd.constitutivelaw.ThermalProperties(
-            1, 2, 1, alpha=0.001, reference_temperature=300, heat_source=2
-        ),
-    )
-    pb, _, _ = _model(material)
-    pb.bc.add("Dirichlet", np.arange(pb.mesh.n_nodes), "Disp", 0)
-    _field_criterion(pb)
-    pb.nlsolve(dt=0.1, tmax=0.1, update_dt=False, print_info=0)
-    np.testing.assert_allclose(pb.get_temp(), 300.1, atol=1e-10)
+def test_default_force_criterion_keeps_one_norm_only_when_fields_do_not_split():
+    """An MPC mixing the fields uses the single norm; other errors surface."""
+    pb, _, _ = _model()
+    pb.bc.add(fd.MPC([[1], [0]], ["Temp", "DispX"], [1, -1]))
+    pb.apply_boundary_conditions()
+    pb.set_D(np.zeros(pb.n_dof))
+    assert pb._force_errors_by_field() is None
+    assert np.isfinite(pb.compute_nr_error())
 
+    pb, _, _ = _model()
+    pb.apply_boundary_conditions()
+    pb.set_D(np.zeros(pb.n_dof))
+    assert set(pb._force_errors_by_field()) == {"Disp", "Temp"}
 
-@pytest.mark.parametrize(
-    "kind", ["isotropic", "orthotropic", "anisotropic", "composite"]
-)
-@pytest.mark.parametrize("attachment", ["constructor", "method", "keywords"])
-def test_native_material_free_thermal_expansion(kind, attachment):
-    fd.ModelingSpace("3D")
-    mesh = fd.mesh.box_mesh(nx=2, ny=2, nz=2, elm_type="hex8")
-    properties = dict(
-        thermal_conductivity=1,
-        specific_heat=2,
-        density=1,
-        alpha=[0.001, 0.002, 0.003],
-        reference_temperature=300,
-    )
-    thermal = fd.constitutivelaw.ThermalProperties(**properties)
-    if attachment == "constructor":
-        material = _native_elastic(kind, thermal)
-    elif attachment == "method":
-        material = _native_elastic(kind).set_thermal_properties(thermal)
-    else:
-        material = _native_elastic(kind).set_thermal_properties(**properties)
-    assembly = fd.Assembly.create(
-        fd.weakform.StressEquilibrium(material) + fd.weakform.HeatEquation(material),
-        mesh,
-    )
-    pb = fd.problem.NonLinear(assembly)
-    pb.set_solver("direct_scipy")
-    pb.set_dof("Temp", 300)
-    pb.set_time_integrator(fd.time.FIRST_ORDER, fd.time.BackwardEuler())
-    _field_criterion(pb)
-    for axis in "XYZ":
-        pb.bc.add("Dirichlet", mesh.find_nodes(axis, 0), "Disp" + axis, 0)
-    pb.bc.add("Dirichlet", np.arange(mesh.n_nodes), "Temp", 310, start_value=300)
-    pb.nlsolve(dt=0.1, tmax=0.1, print_info=0)
-    expected = np.asarray(properties["alpha"])[:, None] * 10 * mesh.nodes.T
-    np.testing.assert_allclose(pb.get_disp(), expected, atol=1e-10)
-    np.testing.assert_allclose(assembly.sv["Stress"].asarray(), 0, atol=1e-10)
-    np.testing.assert_allclose(
-        material.get_stress_from_strain(assembly, assembly.sv["Strain"]).asarray(),
-        assembly.sv["Stress"].asarray(),
-        atol=1e-10,
-    )
+    def unrelated_failure(factor=None):
+        raise ValueError("unrelated")
 
-
-def test_thermal_elasticity_preserves_spatially_varying_moduli():
-    E = np.linspace(100, 150, 6)  # six nodes of the plane-strain test mesh
-    material = fd.constitutivelaw.ElasticIsotrop(
-        E,
-        0.2,
-        thermal=fd.constitutivelaw.ThermalProperties(
-            1, 2, 1, alpha=0.001, reference_temperature=300
-        ),
-    )
-    pb, assembly, _ = _model(material)
-    nodes = np.arange(pb.mesh.n_nodes)
-    pb.bc.add("Dirichlet", nodes, "Disp", 0)
-    pb.bc.add("Dirichlet", nodes, "Temp", 310, start_value=300)
-    pb.nlsolve(dt=0.1, tmax=0.1, print_info=0)
-    C_unit = fd.constitutivelaw.ElasticIsotrop(1, 0.2).get_elastic_matrix()
-    beta_unit = C_unit @ np.array([0.001] * 3 + [0] * 3)
-    E_gp = assembly.convert_data(E, "Node", "GaussPoint")
-    np.testing.assert_allclose(
-        assembly.sv["Stress"].asarray(),
-        -10 * beta_unit[:, None] * E_gp,
-        atol=1e-10,
-    )
+    pb._flux_roundoff = unrelated_failure
+    with pytest.raises(ValueError, match="unrelated"):
+        pb.compute_nr_error()
 
 
 def test_coupled_material_split_over_two_assemblies_is_refused():
     fd.ModelingSpace("2Dplane")
     mesh = fd.mesh.rectangle_mesh(nx=3, ny=2, elm_type="quad4")
-    material = fd.constitutivelaw.ElasticIsotrop(
-        100,
-        0.2,
-        thermal=fd.constitutivelaw.ThermalProperties(
-            1, 2, 1, alpha=0.001, reference_temperature=300
-        ),
-    )
+    material = _law()
     # The heat assembly would read a frozen strain: no thermoelastic source.
     assembly = fd.Assembly.create(
         fd.weakform.StressEquilibrium(material), mesh
@@ -511,13 +376,7 @@ def test_coupled_material_shared_by_mechanical_assemblies_is_accepted():
     # mechanics only, at the reference temperature: nothing is split
     fd.ModelingSpace("2Dplane")
     mesh = fd.mesh.rectangle_mesh(nx=3, ny=2, elm_type="quad4")
-    material = fd.constitutivelaw.ElasticIsotrop(
-        100,
-        0.2,
-        thermal=fd.constitutivelaw.ThermalProperties(
-            1, 2, 1, alpha=0.001, reference_temperature=300
-        ),
-    )
+    material = _law()
     assembly = fd.Assembly.create(
         fd.weakform.StressEquilibrium(material), mesh
     ) + fd.Assembly.create(fd.weakform.StressEquilibrium(material), mesh)
@@ -568,18 +427,12 @@ def test_field_reference_excludes_the_residual_of_unloaded_dofs(temperature):
 def test_nonpositive_temperature_is_a_model_error_then_a_recoverable_state():
     from fedoo.core.base import InvalidKinematicStateError
 
-    def simcoon_model():
-        material = fd.constitutivelaw.SimcoonThermoMechanical(
-            "ELISO", [1, 2, 100, 0.2, 0.001], 1, reference_temperature=300
-        )
-        return _model(material)
-
-    pb, assembly, material = simcoon_model()
+    pb, assembly, material = _model()
     pb.set_dof("Temp", 0.0)  # forgotten initial temperature
     with pytest.raises(ValueError, match="initial Temp"):
         pb.initialize()
 
-    pb, assembly, material = simcoon_model()
+    pb, assembly, material = _model()
     pb.initialize()
     pb.dtime = 0.1
     pb.set_start()
@@ -591,20 +444,156 @@ def test_nonpositive_temperature_is_a_model_error_then_a_recoverable_state():
 
 
 def test_coupled_material_has_a_single_density():
-    thermal = fd.constitutivelaw.ThermalProperties(1, 2, 3)
-    material = fd.constitutivelaw.ElasticIsotrop(100, 0.2).set_density(5)
-    with pytest.raises(ValueError, match="density"):
-        material.set_thermal_properties(thermal)
-    material = fd.constitutivelaw.ElasticIsotrop(100, 0.2, thermal=thermal)
-    with pytest.raises(ValueError, match="density"):
-        material.set_density(5)
-    assert material.set_density(3).density == 3
-    # new thermal properties replace the previous ones, density included
-    replaced = fd.constitutivelaw.ThermalProperties(1, 2, 5)
-    assert material.set_thermal_properties(replaced).density == 5
-    simcoon_material = fd.constitutivelaw.SimcoonThermoMechanical(
+    material = fd.constitutivelaw.SimcoonThermoMechanical(
         "ELISO", [3, 2, 100, 0.2, 0.001], 1
     )
     with pytest.raises(ValueError, match="density"):
-        simcoon_material.set_density(5)
-    assert simcoon_material.set_density(3).density == 3
+        material.set_density(5)
+    assert material.set_density(3).density == 3
+
+
+@pytest.mark.parametrize("umat", ["ELISO", "ZENER"])
+def test_reference_temperature_stresses_a_clamped_body(umat):
+    """Initial field at 350 K, stress-free at 293.15 K: sigma = -beta (T - T_ref)."""
+    fd.ModelingSpace("3D")
+    mesh = fd.mesh.box_mesh(nx=2, ny=2, nz=2, elm_type="hex8")
+    viscous = [50, 0.2, 40.0, 20.0] if umat == "ZENER" else []
+    material = fd.constitutivelaw.SimcoonThermoMechanical(
+        umat,
+        [1, 2, 100, 0.2, 0.001] + viscous,
+        1,
+        n_statev=8,
+        reference_temperature=293.15,
+    )
+    assembly = fd.Assembly.create(
+        fd.weakform.StressEquilibrium(material) + fd.weakform.HeatEquation(material),
+        mesh,
+    )
+    pb = fd.problem.NonLinear(assembly)
+    pb.set_solver("direct_scipy")
+    pb.set_dof("Temp", 350)
+    pb.set_time_integrator(fd.time.FIRST_ORDER, fd.time.BackwardEuler())
+    _field_criterion(pb)
+    nodes = np.arange(mesh.n_nodes)
+    pb.bc.add("Dirichlet", nodes, "Disp", 0)
+    pb.bc.add("Dirichlet", nodes, "Temp", 350, start_value=350)
+    beta = 100 * 0.001 / (1 - 2 * 0.2)
+    pb.initialize()  # the initial state is already the stressed one
+    initial = np.asarray(assembly.sv["Stress"].asarray())
+    np.testing.assert_allclose(initial[:3], -beta * (350 - 293.15), rtol=1e-10)
+    np.testing.assert_allclose(assembly.sv["HeatSource"], 0, atol=1e-12)
+    pb.nlsolve(dt=0.1, tmax=0.1, print_info=0)
+    if umat == "ZENER":  # the stress relaxes: only the initial value is known
+        assert np.all(np.isfinite(assembly.sv["Stress"].asarray()))
+        return
+    stress = np.asarray(assembly.sv["Stress"].asarray())
+    np.testing.assert_allclose(stress[:3], -beta * (350 - 293.15), rtol=1e-10)
+    np.testing.assert_allclose(stress[3:], 0, atol=1e-10)
+
+
+def test_simcoon_rate_dependent_law_is_integrated_once_per_increment():
+    sim = pytest.importorskip("simcoon")
+    props = [1, 2, 100, 0.2, 0.001, 50, 0.2, 40.0, 20.0]
+    fd.ModelingSpace("3D")
+    mesh = fd.mesh.box_mesh(nx=2, ny=2, nz=2, elm_type="hex8")
+    material = fd.constitutivelaw.SimcoonThermoMechanical(
+        "ZENER", props, 1.0, n_statev=8
+    )
+    assembly = fd.Assembly.create(
+        fd.weakform.StressEquilibrium(material) + fd.weakform.HeatEquation(material),
+        mesh,
+    )
+    pb = fd.problem.NonLinear(assembly)
+    pb.set_solver("direct_scipy")
+    pb.set_dof("Temp", 300)
+    pb.set_time_integrator(fd.time.FIRST_ORDER, fd.time.BackwardEuler())
+    nodes = np.arange(mesh.n_nodes)
+    pb.bc.add("Dirichlet", nodes, "DispX", 0.01 * mesh.nodes[:, 0])
+    pb.bc.add("Dirichlet", nodes, ["DispY", "DispZ"], 0)
+    pb.bc.add("Dirichlet", nodes, "Temp", 300, start_value=300)
+    dt, n_step = 0.5, 4
+    pb.nlsolve(dt=dt, tmax=dt * n_step, update_dt=False, print_info=0)
+
+    # same strain history on one material point
+    strain, stress = np.zeros((6, 1), order="F"), np.zeros((6, 1), order="F")
+    statev, wm, wt = (np.zeros((n, 1), order="F") for n in (8, 4, 3))
+    rotation = np.eye(3)[:, :, None].copy(order="F")
+    props = np.asfortranarray(np.array(props, dtype=float)[:, None])
+    temperature, increment = np.full(1, 300.0), np.zeros((6, 1), order="F")
+
+    def step(increment, time, dtime, start):
+        out = sim.umat_T(
+            "ZENER", strain, increment, stress, rotation, props, statev, time,
+            dtime, wm, wt, temperature, np.zeros(1), ndi=3, n_threads=1, start=start,
+        )  # fmt: skip
+        return [np.asfortranarray(value) for value in out[:4]]
+
+    stress, statev, wm, wt = step(increment, 0.0, 0.0, True)
+    increment[0] = 0.01 / n_step
+    for i in range(n_step):
+        stress, statev, wm, wt = step(increment, i * dt, dt, False)
+        strain = np.asfortranarray(strain + increment)
+    result = assembly.sv["Stress"].asarray()
+    np.testing.assert_allclose(result, np.tile(stress, result.shape[1]), atol=1e-10)
+
+
+def _clamped_block(set_temperature=True, conductivity=1.0):
+    fd.ModelingSpace("3D")
+    mesh = fd.mesh.box_mesh(nx=2, ny=2, nz=2, elm_type="hex8")
+    material = fd.constitutivelaw.SimcoonThermoMechanical(
+        "ELISO", [1.0, 2.0, 100.0, 0.2, 1e-3], conductivity
+    )
+    wf = fd.weakform.StressEquilibrium(material) + fd.weakform.HeatEquation(material)
+    assembly = fd.Assembly.create(wf, mesh)
+    pb = fd.problem.NonLinear(assembly)
+    pb.set_solver("direct_scipy")
+    pb.set_time_integrator(fd.time.FIRST_ORDER, fd.time.BackwardEuler())
+    if set_temperature:
+        pb.set_dof("Temp", 300)
+    return pb, assembly, mesh
+
+
+def test_forgotten_initial_temperature_is_refused():
+    """Without set_dof the nodes would start from 0 K and the law from 293.15 K."""
+    pb, _, mesh = _clamped_block(set_temperature=False)
+    pb.bc.add("Dirichlet", np.arange(mesh.n_nodes), "Disp", 0)
+    pb.bc.add("Dirichlet", np.arange(mesh.n_nodes), "Temp", 310)
+    with pytest.raises(ValueError, match="initial Temp field"):
+        pb.nlsolve(dt=1.0, tmax=1.0, update_dt=False, print_info=0)
+
+
+def test_converged_heat_source_is_kept_for_the_outputs():
+    """HeatSource is reset for the next prediction; the converged one stays."""
+    pb, assembly, mesh = _clamped_block(conductivity=0.0)
+    for axis in "XYZ":
+        pb.bc.add("Dirichlet", mesh.find_nodes(axis, 0), "Disp" + axis, 0)
+    pb.bc.add("Dirichlet", mesh.find_nodes("X", 1), "DispX", 0.05)
+    _field_criterion(pb)  # the adiabatic field has no reaction: absolute tolerance
+    pb.nlsolve(dt=0.25, tmax=1.0, update_dt=False, print_info=0)
+    assert np.mean(assembly.sv["Temp"]) < 299.5  # stretching cools the block
+    np.testing.assert_allclose(assembly.sv["HeatSource"], 0, atol=1e-12)
+    # adiabatic: the local heat balance, capacity included, vanishes at convergence
+    converged = np.asarray(assembly.sv["HeatSourceConverged"])
+    assert converged.shape == (assembly.n_gauss_points,)
+    np.testing.assert_allclose(converged, 0, atol=1e-8)
+
+
+def test_fields_criterion_reaches_the_roundoff_floor():
+    """An absolute tolerance below the round-off of the fluxes still converges.
+
+    The floor of the heat residual grows with the conductivity and with the
+    absolute temperature: 1e-14 is unreachable here without the floor.
+    """
+    pb, assembly, mesh = _clamped_block(conductivity=1e6)
+    pb.bc.add("Dirichlet", mesh.find_nodes("X", 0), "Disp", 0)
+    pb.bc.add("Dirichlet", mesh.find_nodes("X", 0), "Temp", 300)
+    pb.bc.add("Dirichlet", mesh.find_nodes("X", 1), "Temp", 310)
+    pb.set_nr_criterion(
+        "Fields",
+        fields={
+            "Disp": {"atol": 1e-14, "rtol": 1e-12},
+            "Temp": {"atol": 1e-14, "rtol": 1e-12},
+        },
+    )
+    pb.nlsolve(dt=0.5, tmax=1.0, update_dt=False, print_info=0)
+    np.testing.assert_allclose(pb.get_temp()[mesh.find_nodes("X", 0.5)], 305, atol=1e-6)
