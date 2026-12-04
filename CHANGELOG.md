@@ -132,6 +132,13 @@ Known gaps and planned work, not yet in a release. An item moves to
 
 ### Fixed
 
+- **Anisotropic conductivity in the reference form of the heat equation** is
+  objective: the conductivity is a material tensor in the reference axes that
+  follows the rotation of the body, `K0 = J U^-1 k U^-1`, with its exact
+  deformation tangent. It was a constant spatial tensor (`J F^-1 k F^-T`), so
+  a rigid rotation changed the conduction of an anisotropic solid. Isotropic
+  conductivity is unchanged; `assembly.sv["HeatFlux"]` is the spatial flux
+  of the rotated tensor.
 - **The ``Fields`` criterion can group unknowns tied by constraints.** A key
   of ``fields`` may be a tuple of names checked as one field, e.g.
   ``("Disp", "MeanStrain")``: with periodic boundary conditions the criterion
@@ -233,11 +240,6 @@ Known gaps and planned work, not yet in a release. An item moves to
   of an assembly in the core (the walk is written out in `problem`, `time` and
   `weakform`), and shared helpers for the neighbouring thermo-mechanical
   tests.
-- **Tensor conductivity in finite strain** is pulled back as
-  `J F^-1 k F^-T` with a constant spatial `k`, which is not objective for an
-  anisotropic tensor under large rotations. A material conductivity `k0`
-  convected by the stretch (`J U^-1 k0 U^-1`) is the candidate; isotropic
-  conductivity is not affected.
 
 ## [1.2.0] - 2026-11-20
 
