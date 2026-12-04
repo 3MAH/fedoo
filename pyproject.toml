@@ -28,7 +28,7 @@ dependencies = [
     'numpy>=2.0',
     'scipy',
     'h5py',
-    'simcoon>=2.4',
+    'simcoon>=2.7',
 ]
 
 [project.optional-dependencies]
@@ -46,7 +46,7 @@ solver = [
 ]
 plot = [
     'matplotlib>=3.5',
-    'pyvista[io]',
+    'pyvista[io]>=0.47',
 ]
 test = [
     'pytest',

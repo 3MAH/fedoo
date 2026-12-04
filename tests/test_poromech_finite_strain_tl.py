@@ -6,7 +6,7 @@ storage and coupling terms carry J and the mobility is pulled back,
 ``J F^{-1} (k/mu) F^{-T}``. The two formulations then assemble the same
 residual and must give the same consolidation.
 
-The second test checks the TL mass-balance tangent (storage and coupling,
+The last test checks the TL mass-balance tangent (storage and coupling,
 including the variation of the J factor) against a central finite
 difference of the assembled residual. Darcy is left out: its dependence on
 the displacement is not linearized (frozen kinematics, in UL and TL alike).
@@ -113,6 +113,65 @@ def test_tl_consolidation_matches_ul():
         f"(peak {p_peak:g} Pa)"
     )
     assert np.allclose(np.sort(lnJ_tl), np.sort(lnJ_ul), atol=1e-6)
+
+
+def _trial_residual(nlgeom, law, permeability):
+    """Residual of the two-field form at a sheared, pressurised trial state."""
+    fd.Assembly.delete_memory()
+    space = fd.ModelingSpace("3D")
+    mesh = fd.mesh.box_mesh(
+        nx=2, ny=2, nz=3, x_max=0.1, y_max=0.1, z_max=0.2, elm_type="hex8"
+    )
+    if law == "NEOHC":
+        skeleton = fd.constitutivelaw.Simcoon("NEOHC", np.array([MU, KAPPA]))
+    else:
+        skeleton = fd.constitutivelaw.ElasticIsotrop(E, NU)
+    if permeability == "holmes-mow":
+        permeability = fd.constitutivelaw.HolmesMowPermeability(k0=1.0e-6, n0=0.5)
+    fluid = fd.constitutivelaw.PoroFluidProperties(
+        permeability=permeability,
+        fluid_viscosity=1.0,
+        biot_coefficient=0.8,
+        biot_modulus=1.0e7,
+        initial_porosity=0.5,
+    )
+    wf = fd.weakform.PoroMechanicsSimple(skeleton, fluid, nlgeom=nlgeom)
+    pb = fd.problem.NonLinear(fd.Assembly.create(wf, mesh))
+    pb.initialize()
+    pb.dtime = 0.2
+    pb.set_start()
+    rng = np.random.default_rng(17)
+    n, trial = mesh.n_nodes, np.zeros(pb.n_dof)
+    gradient = np.array([[0.08, 0.05, 0.02], [0.03, -0.05, 0.01], [0.01, 0.04, -0.1]])
+    for i, axis in enumerate("XYZ"):
+        rank = space.variable_rank("Disp" + axis)
+        trial[rank * n : (rank + 1) * n] = (gradient @ mesh.nodes.T)[i]
+        trial[rank * n : (rank + 1) * n] += 2e-4 * rng.normal(size=n)
+    rank = space.variable_rank("PorePressure")
+    trial[rank * n : (rank + 1) * n] = 2e4 * (
+        1 + 3 * mesh.nodes[:, 2] + 0.2 * rng.normal(size=n)
+    )
+    pb._dU = trial
+    pb.update(compute="vector")
+    return pb.get_D().copy()
+
+
+@pytest.mark.parametrize("permeability", [1.0e-6, "holmes-mow"])
+@pytest.mark.parametrize(
+    "law",
+    [
+        "elastic",
+        pytest.param(
+            "NEOHC",
+            marks=pytest.mark.skipif(not USE_SIMCOON, reason="simcoon is required"),
+        ),
+    ],
+)
+def test_tl_and_ul_assemble_the_same_residual(law, permeability):
+    """Momentum and mass balance agree away from equilibrium, not only at it."""
+    total = _trial_residual("TL", law, permeability)
+    updated = _trial_residual("UL", law, permeability)
+    np.testing.assert_allclose(total, updated, rtol=0, atol=1e-11 * abs(updated).max())
 
 
 def _tl_storage_fd_error(eps=1e-7, n_dir=3):
