@@ -532,9 +532,19 @@ for that field, and ``Fields`` with an explicit ``atol`` is the better choice.
 A field whose reactions vanish at the solution (free thermal expansion on
 isostatic supports) converges once its residual reaches the round-off level of
 the assembled fluxes.
-With other free unknowns (rotations, global DOFs) or an MPC mixing the two
-fields, ``Force`` keeps its single norm.
+With other free unknowns (rotations, global DOFs), ``Force`` checks the
+temperature on one side and every other unknown on the other. With an MPC
+tying the temperature to another field, it keeps its single norm.
 Fields must cover every free DOF, including global DOFs, without overlaps.
+A field may group several unknowns tied by constraints, with a tuple of names
+as key: with periodic boundary conditions, which tie the displacement to the
+mean strain, use::
+
+    pb.set_nr_criterion("Fields", fields={
+        ("Disp", "MeanStrain"): {"rtol": 1e-8},
+        "Temp": {"rtol": 1e-8},
+    })
+
 MPC forces are reduced before checking the master DOFs of each field. Constraints
 that mix fields with different units are not a supported convergence partition.
 
