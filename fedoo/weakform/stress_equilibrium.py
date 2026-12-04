@@ -34,7 +34,9 @@ class StressEquilibrium(WeakFormBase):
         explicitly to override that default.
       * The default stiffness quadrature uses one point for plane ``tri3``
         and for ``tet4``, three for plane ``tri6``, and four for ``tet10``.
-        Axisymmetric triangles use the standard element rules. Override the
+        Axisymmetric triangles and thermo-mechanical materials (which share
+        their Gauss points with the heat equation) use the standard element
+        rules. Override the
         stiffness rule with ``n_elm_gp`` in ``Assembly.create`` or in
         ``assembly_options``. Inertia has its own quadrature settings.
 
@@ -88,9 +90,12 @@ class StressEquilibrium(WeakFormBase):
 
         WeakFormBase.__init__(self, name, space)
 
-        for elm_type, n_elm_gp in self._simplex_quadrature.items():
-            if elm_type not in ("tri3", "tri6") or not self.space.is_axisymmetric:
-                self.assembly_options.set("n_elm_gp", n_elm_gp, elm_type)
+        # a thermo-mechanical material shares its Gauss points with the heat
+        # equation: both keep the standard element rule
+        if not getattr(constitutivelaw, "is_thermomechanical", False):
+            for elm_type, n_elm_gp in self._simplex_quadrature.items():
+                if elm_type not in ("tri3", "tri6") or not self.space.is_axisymmetric:
+                    self.assembly_options.set("n_elm_gp", n_elm_gp, elm_type)
 
         self.space.new_variable("DispX")
         self.space.new_variable("DispY")
