@@ -7,6 +7,7 @@ import numpy as np
 from fedoo.core.mechanical3d import Mechanical3D
 from fedoo.constitutivelaw.simcoon_umat import Simcoon
 from fedoo.core.base import InvalidKinematicStateError
+from fedoo.time.common import increment_solved
 from fedoo.util.voigt_tensors import StressTensorList, StrainTensorList
 from fedoo.weakform._reference import deformation_gradient
 from ._thermal import (
@@ -82,7 +83,8 @@ class SimcoonThermoMechanical(Mechanical3D):
         self._evaluate(
             assembly, pb, start=False, committed=dict(assembly.sv), frozen=True
         )
-        if converged is not None:
+        # a commit that closes no increment holds the source of a null step
+        if converged is not None and increment_solved(pb):
             assembly.sv["HeatSourceConverged"] = converged
 
     def to_start(self, assembly, pb):

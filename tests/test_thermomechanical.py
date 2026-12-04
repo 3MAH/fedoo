@@ -633,6 +633,53 @@ def test_converged_heat_source_is_kept_for_the_outputs():
     np.testing.assert_allclose(converged, 0, atol=1e-8)
 
 
+def test_converged_heat_source_survives_a_commit_without_increment():
+    """Starting another nlsolve must not replace it by the source of a null step."""
+    pb, assembly, mesh = _clamped_block()
+    pb.bc.add("Dirichlet", np.arange(mesh.n_nodes), "Disp", 0)
+    pb.bc.add("Dirichlet", mesh.find_nodes("X", 0), "Temp", 300, start_value=300)
+    pb.bc.add("Dirichlet", mesh.find_nodes("X", 1), "Temp", 320, start_value=300)
+    _field_criterion(pb)
+    pb.nlsolve(dt=0.25, tmax=1.0, update_dt=False, print_info=0)
+    converged = np.array(assembly.sv["HeatSourceConverged"])
+    assert np.abs(converged).max() > 1  # heat is being stored
+    pb.set_start()  # what a second nlsolve does first
+    np.testing.assert_array_equal(assembly.sv["HeatSourceConverged"], converged)
+    pb.nlsolve(dt=0.25, t0=1.0, tmax=1.5, update_dt=False, print_info=0)
+    assert not np.array_equal(assembly.sv["HeatSourceConverged"], converged)
+
+
+@pytest.mark.parametrize("coupled", [True, False])
+def test_heat_flux_is_available_in_small_strain(coupled, tmp_path):
+    """Steady conduction through a bar: q = -k dT / L, also as an output."""
+    fd.ModelingSpace("2Dplane")
+    mesh = fd.mesh.rectangle_mesh(nx=5, ny=3, x_max=2.0, y_max=1.0, elm_type="quad4")
+    if coupled:
+        material = fd.constitutivelaw.SimcoonThermoMechanical(
+            "ELISO", [1.0, 2.0, 100.0, 0.2, 0.0], 3.0
+        )
+        wf = fd.weakform.StressEquilibrium(material) + fd.weakform.HeatEquation(
+            material
+        )
+    else:
+        wf = fd.weakform.HeatEquation(fd.constitutivelaw.ThermalProperties(3.0, 2, 1))
+    assembly = fd.Assembly.create(wf, mesh)
+    pb = fd.problem.NonLinear(assembly)
+    pb.set_solver("direct_scipy")
+    pb.set_time_integrator(fd.time.FIRST_ORDER, fd.time.BackwardEuler())
+    pb.set_dof("Temp", 300)
+    if coupled:
+        pb.bc.add("Dirichlet", np.arange(mesh.n_nodes), "Disp", 0)
+    pb.bc.add("Dirichlet", mesh.find_nodes("X", 0), "Temp", 300, start_value=300)
+    pb.bc.add("Dirichlet", mesh.find_nodes("X", 2), "Temp", 340, start_value=300)
+    pb.add_output(str(tmp_path / "flux"), assembly, ["Temp", "HeatFlux"])
+    pb.nlsolve(dt=1e8, tmax=1e8, update_dt=False, print_info=0)
+    flux = np.asarray(assembly.sv["HeatFlux"])
+    assert flux.shape == (3, assembly.n_gauss_points)
+    np.testing.assert_allclose(flux[0], -3.0 * 40 / 2.0, rtol=1e-6)
+    np.testing.assert_allclose(flux[1:], 0, atol=1e-6)
+
+
 def test_fields_criterion_reaches_the_roundoff_floor():
     """An absolute tolerance below the round-off of the fluxes still converges.
 
