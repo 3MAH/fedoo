@@ -353,6 +353,55 @@ def test_uncoupled_heat_equation_keeps_its_form_next_to_finite_strain(formulatio
     np.testing.assert_allclose(pb.get_temp(), 300)
 
 
+def _uncoupled(formulation, lumped, conductivity=1.0):
+    fd.ModelingSpace("2Dplane")
+    mesh = fd.mesh.rectangle_mesh(nx=4, ny=3, elm_type="quad4")
+    mechanical = fd.weakform.StressEquilibrium(
+        fd.constitutivelaw.ElasticIsotrop(100, 0.2), nlgeom=formulation
+    )
+    heat = fd.weakform.HeatEquation(
+        fd.constitutivelaw.ThermalProperties(conductivity, 2, 3),
+        lumped_capacity=lumped,
+    )
+    assembly = fd.Assembly.create(mechanical + heat, mesh)
+    pb = fd.problem.NonLinear(assembly)
+    pb.set_solver("direct_scipy")
+    pb.set_time_integrator(fd.time.FIRST_ORDER, fd.time.BackwardEuler())
+    pb.set_dof("Temp", 300)
+    x = mesh.nodes[:, 0]
+    nodes = np.arange(mesh.n_nodes)
+    pb.bc.add("Dirichlet", nodes, "DispX", 0.4 * x**2)  # nonuniform volume change
+    pb.bc.add("Dirichlet", nodes, "DispY", 0)
+    pb.bc.add("Dirichlet", nodes[x == 0], "Temp", 300, start_value=300)
+    pb.bc.add("Dirichlet", nodes[x == 1], "Temp", 340, start_value=300)
+    pb.set_nr_criterion("Displacement", tol=1e-10, max_subiter=4)
+    return pb, mesh
+
+
+@pytest.mark.filterwarnings("ignore:HeatEquation and StressEquilibrium")
+@pytest.mark.parametrize("lumped", [True, False])
+def test_uncoupled_heat_equation_is_the_same_next_to_tl_and_ul(lumped):
+    """Transient conduction, anisotropic, in a body whose volume changes."""
+    temperatures = []
+    for formulation in ("TL", "UL"):
+        pb, _ = _uncoupled(
+            formulation, lumped, [[1.2, 0.15, 0], [0.15, 0.8, 0], [0, 0, 1]]
+        )
+        pb.nlsolve(dt=0.05, tmax=0.2, update_dt=False, print_info=0)
+        temperatures.append(pb.get_temp().copy())
+    assert np.ptp(temperatures[0]) > 30
+    np.testing.assert_allclose(temperatures[1], temperatures[0], rtol=1e-10)
+
+
+@pytest.mark.filterwarnings("ignore:HeatEquation and StressEquilibrium")
+@pytest.mark.parametrize("formulation", ["TL", "UL"])
+def test_uncoupled_steady_conduction_through_a_stretched_bar(formulation):
+    """Linear in the reference coordinate, within the 4 allowed iterations."""
+    pb, mesh = _uncoupled(formulation, True)
+    pb.nlsolve(dt=1e8, tmax=1e8, update_dt=False, print_info=0)
+    np.testing.assert_allclose(pb.get_temp(), 300 + 40 * mesh.nodes[:, 0], atol=1e-6)
+
+
 def test_default_force_criterion_checks_each_field():
     """A heat flow much larger than the forces must not hide the mechanics."""
     pb, assembly, _ = _model("UL")
