@@ -47,9 +47,6 @@ class StressEquilibriumMixed(StressEquilibrium):
         If False, a single projection (P:H) is used. Default is True.
     """
 
-    # The pressure terms also contain undifferentiated shape functions.
-    _simplex_quadrature = {}
-
     def __init__(
         self,
         constitutivelaw,

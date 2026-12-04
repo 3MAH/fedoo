@@ -173,9 +173,13 @@ are given in the same order as the element names.
 Internal variants and compatibility aliases
 ===========================================
 
-For new models, select the standard element and configure the weak form or
-its quadrature. The weak forms select the internal variants as needed.
-The compatibility aliases remain available for existing input.
+The reduced-integration elements keep the interpolation of their standard
+element with a lower default rule. Select one with ``elm_type`` in
+``Assembly.create`` on a mesh of the standard element, e.g.
+``fd.Assembly.create(wf, mesh, elm_type="tet10r")`` on a ``tet10`` mesh: the
+stiffness is then under-integrated while inertia and heat capacity keep the
+standard rule of the mesh element. The weak forms select the other internal
+variants as needed.
 
 .. list-table::
    :header-rows: 1
@@ -185,21 +189,27 @@ The compatibility aliases remain available for existing input.
      - Default integration-point count
      - Available integration-point counts
      - Purpose and associated weak form
-   * - ``tri3r``, ``quad4r``
+   * - ``tri3r``, ``tri6r``, ``tet4r``, ``tet10r``
+     - 1, 3, 1, 4
+     - ``tri3``, ``tri6``, ``tet4``, ``tet10``
+     - Reduced integration of the stiffness on triangles and tetrahedra. These
+       rules are exact for the linear elastic stiffness of a straight-sided
+       element and leave no zero-energy mode, except ``tri3r`` in an
+       axisymmetric model. ``tri3r`` is also the center interpolation of
+       ``ptri3sri``.
+   * - ``quad4r``
      - Mesh rule
-     - ``tri3``, ``quad4``
-     - Center interpolation used by ``ptri3sri`` and ``pquad4sri``. The classes
-       declare one Gauss point. An assembly uses the mesh rule unless a count is
-       set.
+     - ``quad4``
+     - Center interpolation used by ``pquad4sri``. The class declares one
+       Gauss point. An assembly uses the mesh rule unless a count is set.
    * - ``hex8r``
      - 1
      - ``hex8``
      - Center interpolation used by ``hex8sri``.
-   * - ``tet10r``, ``hex20r``
-     - 4, 14
-     - ``tet10``, ``hex20``
-     - Existing names for standard interpolation with a lower default. For new
-       models, use ``tet10`` or ``hex20`` with an explicit ``n_elm_gp``.
+   * - ``hex20r``
+     - 14
+     - ``hex20``
+     - Standard interpolation with a lower default rule.
    * - ``quad4hourglass``, ``hex8hourglass``
      - 1 in the weak form
      - 1 only
@@ -296,8 +306,8 @@ from .hexahedron import ElementHexahedron, Hex8, Hex20, Hex20r, Hex8r
 from .line import Lin2, Lin2Bubble, Lin3, Lin3Bubble
 from .plate import pquad4, pquad8, pquad9, ptri3, ptri6
 from .quadrangle import ElementQuadrangle, Quad4, Quad8, Quad9
-from .tetrahedron import ElementTetrahedron, Tet4, Tet10, Tet10r
-from .triangle import ElementTriangle, Tri3, Tri3Bubble, Tri6
+from .tetrahedron import ElementTetrahedron, Tet4, Tet4r, Tet10, Tet10r
+from .triangle import ElementTriangle, Tri3, Tri3Bubble, Tri3r, Tri6, Tri6r
 from .wedge import ElementWedge, Wed6, Wed15, Wed18
 from .incompressible import hex8sri
 
@@ -359,7 +369,10 @@ __all__ = [
     "ElementTetrahedron",
     "Tet4",
     "Tet10",
+    "Tet4r",
     "Tet10r",
+    "Tri3r",
+    "Tri6r",
     "ElementTriangle",
     "Tri3",
     "Tri3Bubble",

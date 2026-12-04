@@ -29,7 +29,7 @@ Examples: :ref:`sphx_glr_examples_thermal_thermal_conduction_2d.py`
 rigid body with contact).
 
 Spatial quadrature for transient terms
-=====================================
+======================================
 
 The spatial and storage weak forms can use different Gauss rules.
 Set ``n_elm_gp`` on the spatial assembly or in the spatial weak form's
@@ -48,9 +48,9 @@ points for conduction and six for heat capacity:
    pb.set_time_integrator(fd.time.FIRST_ORDER, fd.time.BackwardEuler())
 
 Without the capacity override, Backward Euler uses the standard element rule
-(seven Gauss points for ``tri6``). ``HeatEquation`` requests lumped capacity
-by default. The matrix lumping option is independent of the choice of
-quadrature.
+(seven Gauss points for ``tri6``). An uncoupled ``HeatEquation`` requests a
+lumped capacity, which quadratic elements such as ``tri6`` replace by the
+consistent one, with a ``UserWarning``.
 
 For mechanical dynamics, pass an ``Inertia`` weak form to
 ``StressEquilibrium.set_inertia()`` to override the mass rule. With the

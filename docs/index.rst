@@ -24,8 +24,9 @@ Welcome to FEDOO's documentation!
    problem
    boundary_conditions
    post_processing
-   specialized_models
    elements
+   poromechanics
+   heterogeneous
    user_problems
    examples/index
 

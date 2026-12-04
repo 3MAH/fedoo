@@ -86,6 +86,15 @@ Known gaps and planned work, not yet in a release. An item moves to
   change stays close to the limit. Nodes prescribed by a Dirichlet condition
   are not checked. With ``update_dt=False`` an exceeded limit raises
   ``RuntimeError``. Without the option the time stepping is unchanged.
+- **Reduced-integration triangles and tetrahedra `tri6r` and `tet4r`**, next
+  to the existing `tri3r` and `tet10r`: 1 Gauss point for `tri3r` and `tet4r`,
+  3 for `tri6r`, 4 for `tet10r`. Select them with
+  `Assembly.create(wf, mesh, elm_type="tet4r")` on a mesh of the standard
+  element. The stiffness is then under-integrated while inertia and heat
+  capacity keep the standard rule of the mesh element. The default rules of
+  `tri3`, `tri6`, `tet4` and `tet10` are unchanged. `tri3r` now takes one
+  Gauss point as an assembly element (it used the 3 points of the mesh rule
+  with the same constant interpolation: results are identical).
 - Six-point triangle quadrature, exact through polynomial degree four.
   Select it with `n_elm_gp=6`. The standard TRI6 rule remains at seven points.
 - Element and weak-form reference tables list available quadrature rules,
@@ -116,10 +125,6 @@ Known gaps and planned work, not yet in a release. An item moves to
   `nlgeom=True`/`'TL'` the heat assembly is nonsymmetric (`assume_sym=False`).
 - **Heat and mechanics with different materials emit a `UserWarning`**: the
   problem is solved without thermo-mechanical coupling terms.
-- `StressEquilibrium` uses 1 Gauss point for `tri3` and 3 for `tri6` in plane
-  models, 1 for `tet4`, and 4 for `tet10`. Set `n_elm_gp` to override the
-  stiffness rule. The standard element rules are unchanged. A thermo-mechanical
-  material keeps the standard rule, shared with the heat equation.
 - `Inertia` uses the mesh element and its standard rule by default. Combined
   elements such as beams and shells retain their structural interpolation and
   standard rule. Set `assembly_options` on the inertia weak form to choose

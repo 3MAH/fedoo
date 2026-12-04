@@ -215,3 +215,14 @@ class Tri6(ElementTriangle):
             )
             for x in xi
         ]
+
+
+class Tri6r(Tri6):
+    name = "tri6r"
+    default_n_gp = 3
+    n_nodes = 6
+
+    # Same quadratic interpolation as Tri6 with the 3-point rule, exact for
+    # the stiffness of a straight-sided element.
+    def __init__(self, n_elm_gp=3, **kargs):
+        Tri6.__init__(self, n_elm_gp, **kargs)

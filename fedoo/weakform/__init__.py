@@ -83,8 +83,9 @@ rules and all available integration-point counts, see :ref:`element-quadrature`.
      - Default integration-point count
      - Interpolation choice
    * - :py:class:`StressEquilibrium`
-     - Plane ``tri3``: 1, plane ``tri6``: 3, ``tet4``: 1, ``tet10``: 4.
-       Axisymmetric triangles and other elements use the standard rules.
+     - Standard rule of the mesh element. Reduced integration on triangles
+       and tetrahedra is selected with the elements ``tri3r``, ``tri6r``,
+       ``tet4r`` and ``tet10r`` (``elm_type`` in ``Assembly.create``).
      - Uses the mesh interpolation for standard displacement equilibrium.
        The ``incompressibility`` option selects the mean-dilatation or
        center-interpolation variant when available.
@@ -94,16 +95,16 @@ rules and all available integration-point counts, see :ref:`element-quadrature`.
      - Uses the standard displacement interpolation for stiffness and
        selects a separate hourglass element for stabilization.
    * - :py:class:`Inertia` and :py:class:`RotaryInertia`
-     - Standard rule of the inertia element, for example 7 on ``tri6``
-       and 15 on ``tet10``, even with a lower-order stiffness rule.
+     - Standard rule of the mesh element, for example 7 on ``tri6``
+       and 15 on ``tet10``, even with a reduced stiffness rule.
      - Solid translational inertia normally uses the mesh element.
        Combined elements such as beams and shells retain their structural
        interpolation.
    * - :py:class:`HeatEquation` and :py:class:`HeatCapacity`
      - Both default to the standard element rule. With Backward Euler,
        capacity can use its own rule when conduction is overridden.
-     - Both use the mesh interpolation by default. ``HeatEquation``
-       requests lumped capacity.
+     - Both use the mesh interpolation by default. An uncoupled
+       ``HeatEquation`` requests lumped capacity on linear elements.
    * - :py:class:`BeamEquilibrium`
      - Four Gauss points.
      - Selects ``beam`` on a ``lin2`` mesh. Select ``bernoullibeam`` or

@@ -36,7 +36,8 @@ Main features
   constraints, mean-value and mean-motion constraints, and 2D/3D contact.
 * **Heterogeneous and porous materials:** homogenization with periodic and
   non-periodic boundary conditions, FE² multiscale modeling, and coupled
-  deformation and Darcy flow. See :doc:`specialized_models`.
+  deformation and Darcy flow. See :doc:`heterogeneous` and
+  :doc:`poromechanics`.
 * **Input and output:** mesh readers for common formats, with optional
   meshlane or meshio support. Simulation results can be saved in Fedoo's
   HDF5-based FDH5 format.

@@ -636,7 +636,7 @@ def test_converged_heat_source_is_kept_for_the_outputs():
 @pytest.mark.parametrize("elm_type", ["tri3", "tri6"])
 @pytest.mark.parametrize("nlgeom", [False, "UL"])
 def test_coupled_problem_on_triangles_shares_the_standard_quadrature(elm_type, nlgeom):
-    """StressEquilibrium must not take its reduced simplex rule next to heat."""
+    """Mechanics and heat share the standard rule and one assembly."""
     fd.ModelingSpace("2Dplane")
     mesh = fd.mesh.rectangle_mesh(nx=4, ny=4, elm_type=elm_type)
     material = fd.constitutivelaw.SimcoonThermoMechanical(

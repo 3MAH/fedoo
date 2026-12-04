@@ -32,13 +32,11 @@ class StressEquilibrium(WeakFormBase):
       * The consistent geometric stiffness is enabled automatically for
         finite-strain tangent conversion. Set ``geometric_stiffness``
         explicitly to override that default.
-      * The default stiffness quadrature uses one point for plane ``tri3``
-        and for ``tet4``, three for plane ``tri6``, and four for ``tet10``.
-        Axisymmetric triangles and thermo-mechanical materials (which share
-        their Gauss points with the heat equation) use the standard element
-        rules. Override the
-        stiffness rule with ``n_elm_gp`` in ``Assembly.create`` or in
-        ``assembly_options``. Inertia has its own quadrature settings.
+      * The stiffness uses the standard rule of the mesh element. For
+        reduced integration on triangles and tetrahedra, select the element
+        ``tri3r``, ``tri6r``, ``tet4r`` or ``tet10r`` with ``elm_type`` in
+        ``Assembly.create``, or set ``n_elm_gp``. Inertia has its own
+        quadrature settings.
 
     Parameters
     ----------
@@ -74,8 +72,6 @@ class StressEquilibrium(WeakFormBase):
         the active ModelingSpace is considered.
     """
 
-    _simplex_quadrature = {"tri3": 1, "tri6": 3, "tet4": 1, "tet10": 4}
-
     def __init__(
         self,
         constitutivelaw,
@@ -89,13 +85,6 @@ class StressEquilibrium(WeakFormBase):
             constitutivelaw = ConstitutiveLaw[constitutivelaw]
 
         WeakFormBase.__init__(self, name, space)
-
-        # a thermo-mechanical material shares its Gauss points with the heat
-        # equation: both keep the standard element rule
-        if not getattr(constitutivelaw, "is_thermomechanical", False):
-            for elm_type, n_elm_gp in self._simplex_quadrature.items():
-                if elm_type not in ("tri3", "tri6") or not self.space.is_axisymmetric:
-                    self.assembly_options.set("n_elm_gp", n_elm_gp, elm_type)
 
         self.space.new_variable("DispX")
         self.space.new_variable("DispY")
