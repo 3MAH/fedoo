@@ -720,6 +720,13 @@ class NonLinear(Problem):
         """
         self._force_elastic_next_iter = True
 
+    def _field_mask(self, field):
+        """DOF mask of a field: one unknown name, or a tuple of names."""
+        mask = self._new_vect_dof()
+        for name in (field,) if isinstance(field, str) else field:
+            self._set_vect_component(mask, name, 1)
+        return mask.astype(bool)
+
     def _field_masks(self, fields):
         """DOF mask of each field, and why they do not split the free DOFs.
 
@@ -731,9 +738,7 @@ class NonLinear(Problem):
         labels = np.full(self.n_dof, -1, dtype=np.int32)
         masks = {}
         for label, field in enumerate(fields):
-            mask = self._new_vect_dof()
-            self._set_vect_component(mask, field, 1)
-            mask = mask.astype(bool)
+            mask = self._field_mask(field)
             selected = mask[dof_free]
             if np.any(covered & selected):
                 return masks, "Convergence fields must not overlap on free DOFs."
@@ -819,7 +824,14 @@ class NonLinear(Problem):
             return None
         fields = {"Disp": {"rtol": 1.0}, "Temp": {"rtol": 1.0}}
         masks, reason = self._field_masks(fields)
-        if reason is not None:  # other free dofs, or MPC mixing the fields
+        if reason is not None:
+            # other unknowns (rotations, global DOFs of a periodic cell): one
+            # mechanical field holding every unknown but the temperature
+            mechanical = tuple(name for name in variables if name != "Temp")
+            mechanical += tuple(self._global_dof._variable)
+            fields = {mechanical: {"rtol": 1.0}, "Temp": {"rtol": 1.0}}
+            masks, reason = self._field_masks(fields)
+        if reason is not None:  # an MPC ties the temperature to the mechanics
             return None
         return self._field_errors(fields, unit_reference=True, masks=masks)
 
@@ -838,6 +850,10 @@ class NonLinear(Problem):
             * 'fields': dict, required for Fields. Maps field names to
               dictionaries containing nonnegative 'atol', 'rtol', and optional
               'reference'. All free DOFs must be covered without overlaps.
+              A key is the name of an unknown ("Disp", "Temp") or a tuple of
+              names checked together as one field, for unknowns tied by
+              constraints: ("Disp", "MeanStrain") with periodic boundary
+              conditions.
               The residual threshold for each field is atol + rtol*reference;
               Fields converges when all normalized errors are below one.
               atol and rtol default to 0 and at least one must be positive.
@@ -856,7 +872,8 @@ class NonLinear(Problem):
               When the problem has displacement and temperature unknowns, the
               Force error is the largest of the two fields, each divided by
               its own norm (forces and heat flows have different units); the
-              two errors are stored in pb.nr_errors.
+              two errors are stored in pb.nr_errors. Other unknowns
+              (rotations, global DOFs) are checked with the displacement.
               A zero norm uses one for that evaluation only,
               making tol an absolute residual tolerance in force units.
             * 'tol': float, default is 5e-3.
@@ -920,8 +937,7 @@ class NonLinear(Problem):
                     "Fields criterion requires a nonempty fields dictionary."
                 )
             for field, parameters in fields.items():
-                mask = self._new_vect_dof()
-                self._set_vect_component(mask, field, 1)
+                self._field_mask(field)  # unknown names are refused here
                 if not isinstance(parameters, dict) or set(parameters) - {
                     "atol",
                     "rtol",

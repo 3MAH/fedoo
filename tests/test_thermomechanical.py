@@ -335,6 +335,61 @@ def test_fields_reject_mpc_that_mixes_thermal_and_mechanical_units():
         pb.compute_nr_error()
 
 
+def _periodic_cell():
+    """Coupled periodic cell stretched by its mean strain."""
+    fd.ModelingSpace("3D")
+    mesh = fd.mesh.box_mesh(nx=3, ny=3, nz=3, elm_type="hex8")
+    material = fd.constitutivelaw.SimcoonThermoMechanical(
+        "ELISO", [1, 2, 100, 0.2, 1e-3], 1.0, reference_temperature=300
+    )
+    wf = fd.weakform.StressEquilibrium(material) + fd.weakform.HeatEquation(material)
+    pb = fd.problem.NonLinear(fd.Assembly.create(wf, mesh))
+    pb.set_solver("direct_scipy")
+    pb.set_time_integrator(fd.time.FIRST_ORDER, fd.time.BackwardEuler())
+    pb.bc.add(fd.constraint.PeriodicBC("small_strain"))
+    pb.bc.add("Dirichlet", mesh.nearest_node(mesh.bounding_box.center), "Disp", 0)
+    pb.bc.add("Dirichlet", "E_xx", 0.01)
+    for name in ("E_xy", "E_xz", "E_yz"):
+        pb.bc.add("Dirichlet", name, 0)
+    pb.set_dof("Temp", 300)  # after the global unknowns of the cell exist
+    return pb
+
+
+def test_fields_group_the_unknowns_tied_by_periodic_conditions():
+    pb = _periodic_cell()
+    pb.set_nr_criterion(
+        "Fields", fields={"Disp": {"rtol": 1e-8}, "Temp": {"atol": 1e-9}}
+    )
+    pb.apply_boundary_conditions()
+    pb.set_D(np.zeros(pb.n_dof))
+    with pytest.raises(ValueError, match="cover every free DOF"):
+        pb.compute_nr_error()
+
+    pb = _periodic_cell()
+    fields = {("Disp", "MeanStrain"): {"rtol": 1e-8}, "Temp": {"atol": 1e-9}}
+    pb.set_nr_criterion("Fields", fields=fields)
+    pb.nlsolve(dt=1.0, tmax=1.0, update_dt=False, print_info=0)
+    assert set(pb.nr_errors) == set(fields)
+    # adiabatic stretch with free lateral strains: uniform cooling (Kelvin)
+    stress = 100 * 0.01
+    np.testing.assert_allclose(pb.get_temp() - 300, -300 * 1e-3 * stress / 2, rtol=2e-2)
+
+    with pytest.raises(ValueError, match="doesn't exist"):
+        pb.set_nr_criterion("Fields", fields={("Disp", "Nothing"): {"rtol": 1e-8}})
+
+
+def test_default_force_criterion_checks_the_temperature_of_a_periodic_cell():
+    pb = _periodic_cell()
+    pb.apply_boundary_conditions()
+    pb.set_D(np.zeros(pb.n_dof))
+    errors = pb._force_errors_by_field()
+    assert "Temp" in errors and len(errors) == 2
+    residual = np.zeros(pb.n_dof)
+    pb._set_vect_component(residual, "Temp", 1.0)
+    pb.set_D(residual)
+    assert pb._force_errors_by_field()["Temp"] > 1
+
+
 def test_default_force_criterion_keeps_one_norm_only_when_fields_do_not_split():
     """An MPC mixing the fields uses the single norm; other errors surface."""
     pb, _, _ = _model()

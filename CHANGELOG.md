@@ -149,6 +149,13 @@ Known gaps and planned work, not yet in a release. An item moves to
 
 ### Fixed
 
+- **The ``Fields`` criterion can group unknowns tied by constraints.** A key
+  of ``fields`` may be a tuple of names checked as one field, e.g.
+  ``("Disp", "MeanStrain")``: with periodic boundary conditions the criterion
+  was refused (the constraints tie the displacement to the mean strain). On a
+  coupled problem with such unknowns, the default ``Force`` criterion now
+  checks the temperature apart from all the other unknowns instead of falling
+  back silently to a single norm over forces and heat flows.
 - **Poromechanics prediction after a time step change**: the prediction of an
   increment whose time step differs from the previous one now uses the tangent
   of the new time step. The matrix of the previous increment was reused, with
