@@ -391,11 +391,11 @@ and uses the reference form when finite strain is active. ``True`` is an
 alias for ``"TL"``. A fixed-geometry heat equation (``nlgeom=False``) is
 rejected in a coupled finite-strain solid. An uncoupled thermal material
 keeps the heat equation of the small-strain case unless ``nlgeom="TL"`` is
-given: its conductivity and capacity are then properties of the
-configuration on which the assembly integrates, the reference one next to TL
-mechanics and the current one next to UL mechanics (same assembly). The two
-models differ by the volume change. A heat-only problem can also use a
-prescribed deformation gradient in ``assembly.sv["F"]``.
+given: it is written on the reference configuration, with the conductivity
+and the capacity of the undeformed body, so the deformation does not change
+the conduction. Sharing an assembly with TL or UL mechanics gives the same
+system. A heat-only problem can also use a prescribed deformation gradient
+in ``assembly.sv["F"]``.
 
 Material
 --------

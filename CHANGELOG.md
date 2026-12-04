@@ -78,6 +78,14 @@ Known gaps and planned work, not yet in a release. An item moves to
   time step, e.g. a rate term discretized as `1 / dt`. The nonlinear solver
   then refreshes the matrix used for the prediction of an increment when the
   time step changed.
+- **``NonLinear.nlsolve(max_increment={"Temp": 10.0})``** limits the change of
+  the nodal values of a variable (or of a vector such as ``"Disp"``) over one
+  time increment. A converged increment exceeding a limit is rejected, rolled
+  back and restarted with the time increment multiplied by
+  ``0.85 * limit / change``; the time increment is not increased while the
+  change stays close to the limit. Nodes prescribed by a Dirichlet condition
+  are not checked. With ``update_dt=False`` an exceeded limit raises
+  ``RuntimeError``. Without the option the time stepping is unchanged.
 
 ### Changed
 
@@ -131,6 +139,15 @@ Known gaps and planned work, not yet in a release. An item moves to
   accepted on its prediction (typically with the `"Displacement"` criterion
   while the load is held) drained the fluid as if it lasted the previous time
   step (`tests/test_poromech_dt_change.py`).
+- **Uncoupled ``HeatEquation`` sharing an assembly with UL mechanics.** The
+  temperature gradient of the residual was taken on the reference mesh and
+  the conduction operator on the updated one: the tangent matrix was not the
+  derivative of the residual (7 Newton iterations instead of 2 for a steady
+  conduction through a stretched bar). The equation is now assembled on the
+  reference configuration, gradients and measure, capacity included: the
+  system is the one obtained next to TL mechanics. Converged steady
+  temperatures are unchanged; a transient analysis with a volume change now
+  uses the reference capacity.
 - **A coupled material split over two summed assemblies** now raises
   `ValueError` instead of silently losing the thermoelastic coupling: sum the
   weak forms before `Assembly.create`.
