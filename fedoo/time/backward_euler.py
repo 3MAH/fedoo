@@ -1,4 +1,5 @@
 import copy
+import warnings
 
 import numpy as np
 
@@ -90,10 +91,52 @@ class BackwardEulerStorageTerm(WeakFormBase):
         self.storage = storage
         self.assembly_options = storage.assembly_options
         self._start_key = f"_BE_StorageStart_{id(self)}"
+        self._nodal_start_key = f"_BE_NodalStorageStart_{id(self)}"
+
+    def _is_lumped(self, assembly):
+        """A lumped storage acts on nodal values: matrix and residual alike."""
+        elm_type = None if assembly.mesh is None else assembly.mesh.elm_type
+        return bool(
+            self.assembly_options.get("mat_lumping", elm_type, False)
+        ) and hasattr(self.storage, "get_nodal_storage_value")
+
+    def _commit_start(self, assembly, pb):
+        assembly.sv[self._start_key] = self._current_storage_value(assembly, pb)
+        if self._is_lumped(assembly):
+            value = self.storage.get_nodal_storage_value(assembly, pb)
+            assembly.sv[self._nodal_start_key] = (
+                value if np.isscalar(value) else np.array(value, copy=True)
+            )
+
+    def _check_lumping(self, assembly, pb):
+        """Fall back to a consistent storage where row sums are not positive."""
+        if not self._is_lumped(assembly):
+            return
+        storage_wf = self.storage.get_weak_equation(assembly, pb)
+        n_nodes = assembly.mesh.n_nodes
+        ranks = {op_vir.u for op_vir in storage_wf.op_vir}
+        weights = assembly.lumped_operator_apply(
+            storage_wf, np.ones(self.space.nvar * n_nodes)
+        )
+        weights = np.concatenate(
+            [weights[rank * n_nodes : (rank + 1) * n_nodes] for rank in ranks]
+        )
+        if weights.min() > 1e-12 * np.abs(weights).max():
+            return
+        elm_type = assembly.mesh.elm_type
+        warnings.warn(
+            f"Row-sum lumping gives nonpositive nodal weights with '{elm_type}' "
+            "elements: the storage term uses a consistent matrix instead.",
+            UserWarning,
+            stacklevel=2,
+        )
+        self.assembly_options["mat_lumping", elm_type] = False
+        assembly.mat_lumping = False
 
     def initialize(self, assembly, pb):
         self.storage.initialize(assembly, pb)
-        assembly.sv[self._start_key] = self._current_storage_value(assembly, pb)
+        self._check_lumping(assembly, pb)
+        self._commit_start(assembly, pb)
 
     def update(self, assembly, pb):
         self.storage.update(assembly, pb)
@@ -103,7 +146,7 @@ class BackwardEulerStorageTerm(WeakFormBase):
 
     def set_start(self, assembly, pb):
         self.storage.set_start(assembly, pb)
-        assembly.sv[self._start_key] = self._current_storage_value(assembly, pb)
+        self._commit_start(assembly, pb)
 
     def to_start(self, assembly, pb):
         self.storage.to_start(assembly, pb)
@@ -118,6 +161,8 @@ class BackwardEulerStorageTerm(WeakFormBase):
         start_value = assembly.sv.get(self._start_key, 0)
 
         diff_op = (1.0 / dt) * storage_wf
+        if self._is_lumped(assembly):
+            return diff_op  # the residual is the nodal vector below
         delta_value = current_value - start_value
         if np.any(delta_value):
             if hasattr(self.storage, "get_weak_equation_for_value"):
@@ -129,6 +174,19 @@ class BackwardEulerStorageTerm(WeakFormBase):
                     storage_wf, np.asarray(delta_value).ravel()
                 )
         return diff_op
+
+    def get_nodal_vector(self, assembly, pb):
+        """Lumped storage residual ``M_L (v - v_start) / dt`` on nodal values."""
+        dt = pb.dtime
+        if dt == 0 or not self._is_lumped(assembly):
+            return 0
+        delta_value = self.storage.get_nodal_storage_value(
+            assembly, pb
+        ) - assembly.sv.get(self._nodal_start_key, 0)
+        if not np.any(delta_value):
+            return 0
+        storage_wf = self.storage.get_weak_equation(assembly, pb)
+        return (1.0 / dt) * assembly.lumped_operator_apply(storage_wf, delta_value)
 
     def _current_storage_value(self, assembly, pb):
         if not hasattr(self.storage, "get_storage_value"):

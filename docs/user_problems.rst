@@ -95,7 +95,13 @@ are:
 
 The problem may have ``problem.dtime == 0`` during initialization. A custom
 weak form must not divide by ``dtime`` in that state. Time-dependent terms can
-be omitted until a positive increment is supplied. See
+be omitted until a positive increment is supplied.
+
+A weak form whose tangent matrix depends on the time step, for instance
+through a rate term discretized as ``1 / dtime``, sets the class attribute
+``tangent_depends_on_dt = True``. The prediction of an increment reuses the
+matrix of the previous one: with this attribute, the matrix assembled with
+the new time step is used instead when the time step changed. See
 :ref:`sphx_glr_examples_custom_weak_forms_navier_stokes.py`
 (:download:`navier_stokes.py <../examples/custom_weak_forms/navier_stokes.py>`)
 for a complete nonlinear example.

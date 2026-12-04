@@ -10,6 +10,10 @@ import warnings
 from typing import Callable
 
 
+# measured floor of a residual: 0.2 eps |A||x| (20 eps in finite strain)
+_FIELDS_ROUNDOFF = 1e3 * np.finfo(float).eps
+
+
 class NonLinear(Problem):
     def __init__(self, assembly, nlgeom=False, name="MainProblem"):
         if isinstance(assembly, str):
@@ -69,7 +73,7 @@ class NonLinear(Problem):
         self.tmax = 1
         self.time = 0
         self.dtime = 0
-        self._dtime_prev = 0  # dt of the last completed increment
+        self._dtime_prev = 0  # dt of the previous attempt (completed or rejected)
         # True while set_start closes an increment that has been solved
         # (read by the time integrators, see set_start)
         self._increment_solved = False
@@ -80,7 +84,7 @@ class NonLinear(Problem):
         self.interval_output = -1  # save results every self.interval_output iter or time step if self.save_at_exact_time = True
         self.save_at_exact_time = True
         self.exec_callback_at_each_iter = False
-        self.err_num = 1e-8  # numerical error
+        self.err_num = 1e-8  # numerical error, relative to the simulated time span
 
     def _run_constraint_hook(self, name):
         for bc in self.bc:
@@ -635,11 +639,18 @@ class NonLinear(Problem):
 
         For Force and Work error criterion, the problem must be updated
         (update method).
+        Fields returns the largest field residual divided by its own
+        absolute-plus-relative threshold. Convergence requires a value < 1.
         """
         norm_type = self.nr_parameters["norm_type"]
         dof_free = self._dof_free
         if len(dof_free) == 0:
+            if self.nr_parameters["criterion"] == "Fields":
+                self.nr_errors = {field: 0.0 for field in self.nr_parameters["fields"]}
             return 0
+        if self.nr_parameters["criterion"] == "Fields":
+            self.nr_errors = self._field_errors(self.nr_parameters["fields"])
+            return float(np.max(list(self.nr_errors.values())))
         if self.nr_parameters["criterion"] == "Displacement":
             if self._err0 is None:  # assess err0 from current state
                 # Normalize by the current increment (not the total
@@ -661,6 +672,10 @@ class NonLinear(Problem):
             )
         elif self.nr_parameters["criterion"] == "Force":
             if self._err0 is None:
+                errors = self._force_errors_by_field()
+                if errors is not None:
+                    self.nr_errors = errors
+                    return float(np.max(list(errors.values())))
                 # Reevaluate the current force scale at each Newton iteration.
                 err0 = np.linalg.norm(
                     self.get_ext_forces(include_mpc=False),
@@ -705,6 +720,121 @@ class NonLinear(Problem):
         """
         self._force_elastic_next_iter = True
 
+    def _field_mask(self, field):
+        """DOF mask of a field: one unknown name, or a tuple of names."""
+        mask = self._new_vect_dof()
+        for name in (field,) if isinstance(field, str) else field:
+            self._set_vect_component(mask, name, 1)
+        return mask.astype(bool)
+
+    def _field_masks(self, fields):
+        """DOF mask of each field, and why they do not split the free DOFs.
+
+        The reason is None when every free DOF belongs to exactly one field
+        and no MPC mixes two fields.
+        """
+        dof_free = self._dof_free
+        covered = np.zeros(len(dof_free), dtype=bool)
+        labels = np.full(self.n_dof, -1, dtype=np.int32)
+        masks = {}
+        for label, field in enumerate(fields):
+            mask = self._field_mask(field)
+            selected = mask[dof_free]
+            if np.any(covered & selected):
+                return masks, "Convergence fields must not overlap on free DOFs."
+            covered |= selected
+            labels[mask] = label
+            masks[field] = mask
+        if not np.all(covered):
+            return masks, (
+                "Convergence fields must cover every free DOF, including global DOFs."
+            )
+        if self._MFext is not None:
+            mapping = self._MatCB.tocoo()
+            if np.any(labels[mapping.row] != labels[dof_free[mapping.col]]):
+                return masks, (
+                    "Fields convergence does not support MPCs mixing different fields."
+                )
+        return masks, None
+
+    def _field_errors(self, fields, unit_reference=False, masks=None):
+        """Residual norm of each field divided by its own threshold.
+
+        With ``unit_reference``, a field without reaction nor nodal load takes
+        a unit reference, as the Force criterion does. A residual at the
+        round-off level of the assembled fluxes always counts as converged:
+        that level grows with the absolute temperature and with ``1/dt``.
+        """
+        if masks is None:
+            masks, reason = self._field_masks(fields)
+            if reason is not None:
+                raise ValueError(reason)
+        norm_type = self.nr_parameters["norm_type"]
+        dof_free = self._dof_free
+        residual = self._get_free_dof_residual()
+        # reference flux: reactions on constrained DOFs, applied loads on free
+        # ones (get_ext_forces holds the residual itself on unloaded free DOFs)
+        force = np.array(self.get_ext_forces(include_mpc=False), dtype=float)
+        applied = self.get_B()
+        force[dof_free] = 0 if np.isscalar(applied) else applied[dof_free]
+        # Force keeps its wide margin; Fields only excludes unreachable levels
+        roundoff = self._flux_roundoff(1e-10 if unit_reference else _FIELDS_ROUNDOFF)
+        errors = {}
+        for field, parameters in fields.items():
+            mask = masks[field]
+            selected = mask[dof_free]
+            scale = parameters.get("reference")
+            if scale is None:
+                scale = np.linalg.norm(force[mask], norm_type)
+                if scale == 0 and unit_reference:
+                    scale = 1.0
+            threshold = parameters.get("atol", 0) + parameters.get("rtol", 0) * scale
+            floor = np.linalg.norm(roundoff[mask], norm_type)
+            value = (
+                np.linalg.norm(residual[selected], norm_type)
+                if np.any(selected)
+                else 0.0
+            )
+            if threshold == 0 and value > floor:
+                raise ValueError(
+                    f"Field '{field}' has a zero reference (no reaction nor "
+                    "nodal load) to scale its relative tolerance: give it "
+                    "an atol or a reference."
+                )
+            # self-equilibrated field: reactions and residual are both noise
+            threshold += floor
+            errors[field] = value / threshold if threshold else 0.0
+        return errors
+
+    def _flux_roundoff(self, factor=1e-10):
+        """Round-off level of the assembled fluxes, ``factor * |A| |x|``."""
+        matrix, dof = self.get_A(), self.get_dof_solution()
+        if np.isscalar(matrix) or np.isscalar(dof):
+            return self._new_vect_dof()
+        return factor * (abs(matrix) @ np.abs(dof))
+
+    def _force_errors_by_field(self):
+        """Force errors of the displacement and temperature fields, or None.
+
+        A single norm over forces and heat flows lets the larger unit hide the
+        other residual: each field is compared to its own reference.
+        """
+        variables = self.space.list_variables()
+        if "Temp" not in variables or "DispX" not in variables:
+            return None
+        fields = {"Disp": {"rtol": 1.0}, "Temp": {"rtol": 1.0}}
+        masks, reason = self._field_masks(fields)
+        if reason is not None:
+            # other unknowns (rotations, global DOFs of a periodic cell): one
+            # mechanical field holding every unknown but the temperature
+            mechanical = tuple(name for name in variables if name != "Temp")
+            mechanical += tuple(self._global_dof._variable)
+            fields = {mechanical: {"rtol": 1.0}, "Temp": {"rtol": 1.0}}
+            masks, reason = self._field_masks(fields)
+        if reason is not None:  # an MPC ties the temperature to the mechanics
+            return None
+        return self._field_errors(fields, unit_reference=True, masks=masks)
+
     def set_nr_criterion(self, criterion="Force", **kargs):
         """Define the convergence criterion of the newton raphson algorithm.
 
@@ -712,15 +842,38 @@ class NonLinear(Problem):
         pb.nr_parameters dict.
 
         Parameter:
-            * criterion: str in ['Displacement', 'Force', 'Work'],
+            * criterion: str in ['Displacement', 'Force', 'Work', 'Fields'],
               default = "Displacement".
               Type of convergence test.
 
         Optional parameters that can be set as kargs:
+            * 'fields': dict, required for Fields. Maps field names to
+              dictionaries containing nonnegative 'atol', 'rtol', and optional
+              'reference'. All free DOFs must be covered without overlaps.
+              A key is the name of an unknown ("Disp", "Temp") or a tuple of
+              names checked together as one field, for unknowns tied by
+              constraints: ("Disp", "MeanStrain") with periodic boundary
+              conditions.
+              The residual threshold for each field is atol + rtol*reference;
+              Fields converges when all normalized errors are below one.
+              atol and rtol default to 0 and at least one must be positive.
+              reference defaults to the norm of the reactions and applied
+              loads of the field, recomputed at each iteration. It vanishes
+              for an unloaded field (e.g. adiabatic temperature): such a
+              field needs an atol, rtol alone raises ValueError.
+              The errors of each field are stored in pb.nr_errors.
+              Scalar tol/tol_nr does not change this residual threshold; it
+              still bounds the residual of nonlinear constraints such as
+              MeanMotion (10*tol).
             * 'err0': float or None, default = None.
               The reference error.
               If None (default), err0 is automatically computed. For Force,
               the current total force norm is recomputed at each iteration.
+              When the problem has displacement and temperature unknowns, the
+              Force error is the largest of the two fields, each divided by
+              its own norm (forces and heat flows have different units); the
+              two errors are stored in pb.nr_errors. Other unknowns
+              (rotations, global DOFs) are checked with the displacement.
               A zero norm uses one for that evaluation only,
               making tol an absolute residual tolerance in force units.
             * 'tol': float, default is 5e-3.
@@ -773,13 +926,48 @@ class NonLinear(Problem):
               when check_early_divergence=False. Does not change the automatic
               tangent or adaptive stiffness triggers, or the immediate spike check.
         """
-        if criterion not in ["Displacement", "Force", "Work"]:
+        if criterion not in ["Displacement", "Force", "Work", "Fields"]:
             raise NameError(
-                'criterion must be set to "Displacement", "Force" or "Work"'
+                'criterion must be "Displacement", "Force", "Work" or "Fields"'
             )
-        self.nr_parameters["criterion"] = criterion
+        if criterion == "Fields":
+            fields = kargs.get("fields", self.nr_parameters.get("fields"))
+            if not isinstance(fields, dict) or not fields:
+                raise ValueError(
+                    "Fields criterion requires a nonempty fields dictionary."
+                )
+            for field, parameters in fields.items():
+                self._field_mask(field)  # unknown names are refused here
+                if not isinstance(parameters, dict) or set(parameters) - {
+                    "atol",
+                    "rtol",
+                    "reference",
+                }:
+                    raise ValueError(
+                        "Each field accepts atol, rtol and optional reference."
+                    )
+                values = [
+                    value
+                    for key, value in parameters.items()
+                    if key != "reference" or value is not None
+                ]
+                if any(
+                    not np.isscalar(value) or not np.isfinite(value) or value < 0
+                    for value in values
+                ):
+                    raise ValueError(
+                        "Field tolerances and references must be finite nonnegative scalars."
+                    )
+                if parameters.get("atol", 0) == 0 and parameters.get("rtol", 0) == 0:
+                    raise ValueError(
+                        "Each field needs a positive absolute or relative tolerance."
+                    )
+            kargs["fields"] = {
+                field: dict(parameters) for field, parameters in fields.items()
+            }
 
         allowed_keys = [
+            "fields",
             "err0",
             "tol",
             "max_subiter",
@@ -810,6 +998,8 @@ class NonLinear(Problem):
             ):
                 raise ValueError("early_divergence_niter must be a positive integer")
             self.nr_parameters[key] = kargs[key]
+
+        self.nr_parameters["criterion"] = criterion
 
         if "ls_mode" in kargs and kargs["ls_mode"] != "natural":
             self._disable_line_search_factorization_reuse()
@@ -869,12 +1059,38 @@ class NonLinear(Problem):
             return xbc == 0
         return not np.any(xbc)
 
+    def _tangent_depends_on_dt(self):
+        """True if a weak form of the assembly has a dt-dependent tangent."""
+        return any(
+            getattr(wf, "tangent_depends_on_dt", False)
+            for wf in self._iter_leaf_weakforms(self.assembly)
+        )
+
+    def _time_step_changed(self):
+        """True if the time step differs from the one of the previous attempt.
+
+        The comparison is relative: with ``save_at_exact_time`` the time step
+        is computed as ``next_time - time`` and varies in the last bits from
+        one increment to the next, even when it is constant.
+        """
+        return abs(self.dtime - self._dtime_prev) > 1e-9 * abs(self.dtime)
+
     def elastic_prediction(self, keep_tangent=False):
         """Solve the elastic prediction of a new increment.
 
-        keep_tangent: do not touch the tangent matrix. Used by the
-        adaptive-stiffness restart, which has just installed the "safe"
-        elastic matrix on purpose.
+        The prediction reuses the tangent matrix of the last iteration of the
+        previous increment. The matrix assembled at the beginning of the
+        increment is installed instead when no matrix is available yet, or
+        when the time step changed and the tangent depends on it: time
+        integrators attached to the problem, or a weak form declaring
+        ``tangent_depends_on_dt`` (poromechanics).
+
+        Parameters
+        ----------
+        keep_tangent : bool, default=False
+            If True, the tangent matrix is not modified. Used by the
+            adaptive-stiffness restart, which has just installed the "safe"
+            elastic matrix on purpose.
         """
         # update the boundary conditions with the time variation
         self._alpha = 1
@@ -888,18 +1104,22 @@ class NonLinear(Problem):
             pass
         elif np.isscalar(self.get_A()) and self.get_A() == 0:
             self._update_a()
-        elif self.time_integrators and self.dtime != self._dtime_prev:
+        elif self._time_step_changed() and (
+            self.time_integrators or self._tangent_depends_on_dt()
+        ):
             # A transient tangent carries the 1/(beta dt^2) inertia term, so
             # the matrix of the previous increment is wrong by (dt_prev/dt)^2
-            # once the time step changed -- x16 after the standard x0.25 cut,
-            # which wrecks the prediction exactly when the solver is already
-            # struggling. set_start/to_start have just re-assembled at the new
-            # dt, so this only installs that matrix. NB: gated on an actual
-            # integrator (the "compiled" flag is set even with none attached).
-            # Other dt-dependent tangents on a plain NonLinear -- the legacy
-            # ImplicitDynamic weak form, poromechanics, damping stabilization
-            # -- keep the previous behavior; covering them would need a
-            # `dt_dependent` property carried by the weak forms.
+            # once the time step changed. set_start has just re-assembled at
+            # the new dt, so this only installs that matrix (after a rejected
+            # increment, to_start has already installed it). NB: gated on an
+            # actual integrator (the "compiled" flag is set even with none
+            # attached), or on a weak form declaring `tangent_depends_on_dt`.
+            # An increment accepted on its prediction never re-assembles the
+            # matrix: it would be solved for the old time step.
+            # Not covered: the legacy ImplicitDynamic weak form and the
+            # damping stabilization, which do not declare the flag, and
+            # rate-dependent constitutive laws, whose cached tangent was
+            # computed with the old time step whatever the matrix installed.
             self._update_a()
 
         self._update_d(
@@ -1055,7 +1275,7 @@ class NonLinear(Problem):
             prev_error = error
             error = self.compute_nr_error()
             if (
-                error < tol_nr
+                error < (1.0 if self.nr_parameters["criterion"] == "Fields" else tol_nr)
                 and subiter >= self._nr_min_subiter
                 # NB: _boundary_is_0 True implies _Xbc was zeroed, so testing
                 # the actual _Xbc content subsumes the flag
@@ -1227,6 +1447,7 @@ class NonLinear(Problem):
         callback: Callable[[Problem, ...], None] | None = None,
         exec_callback_at_each_iter: bool | None = None,
         dt_max: float | None = None,
+        max_increment: dict[str, float] | None = None,
     ) -> None:
         """Solve the non linear problem using the newton-raphson algorithm.
 
@@ -1253,6 +1474,17 @@ class NonLinear(Problem):
             Maximum time increment. The initial ``dt`` and subsequent
             adaptive increases are capped to this value. If omitted, the time
             increment has no upper bound other than output and end times.
+        max_increment: dict, optional
+            Largest change allowed over one time increment for the nodal
+            values of the given variables, e.g. ``{"Temp": 10.0}``. A key is
+            a variable name (``"Temp"``, ``"DispX"``) or a vector name
+            (``"Disp"``: largest component). Nodes where the variable is
+            prescribed by a Dirichlet condition are not checked. A converged
+            increment exceeding a limit is rejected and restarted with the
+            time increment multiplied by ``0.85 * limit / change``; the time
+            increment is not increased while the change stays close to the
+            limit. Requires ``update_dt=True``: with a fixed time increment an
+            exceeded limit raises ``RuntimeError``. If omitted, no limit.
         max_subiter: int, optional
             Maximal number of newton raphson iteration allowed for each time
             increment, after the initial linear guess.
@@ -1312,6 +1544,17 @@ class NonLinear(Problem):
             if dt_max < dt_min:
                 raise ValueError("dt_max should be greater than or equal to dt_min.")
             dt = min(dt, dt_max)
+        if max_increment:
+            unknown = [
+                name
+                for name in max_increment
+                if name not in self.space.list_variables()
+                and name not in self.space.list_vectors()
+            ]
+            if unknown:
+                raise ValueError(f"max_increment: unknown variable(s) {unknown}.")
+            if any(not limit > 0 for limit in max_increment.values()):
+                raise ValueError("max_increment limits should be strictly positive.")
         if max_subiter is None:
             max_subiter = self.nr_parameters["max_subiter"]
         if dt_increase_niter is None:
@@ -1360,7 +1603,9 @@ class NonLinear(Problem):
 
         restart = False  # bool to know if the iteration is another attempt
 
-        while self.time < self.tmax - self.err_num:
+        # a fixed absolute tolerance would swallow steps of a very short analysis
+        time_tol = self.err_num * abs(self.tmax - self.t0)
+        while self.time < self.tmax - time_tol:
             save_results = (self.time == next_time) or (
                 self.save_at_exact_time == False and self.__iter % interval_output == 0
             )
@@ -1369,7 +1614,7 @@ class NonLinear(Problem):
             if self.time == next_time:
                 # self.save_at_exact_time should be True
                 next_time = next_time + interval_output
-                if next_time > self.tmax - self.err_num:
+                if next_time > self.tmax - time_tol:
                     next_time = self.tmax
 
             # keep the time step of the increment that has just been completed:
@@ -1378,7 +1623,7 @@ class NonLinear(Problem):
             self._dtime_prev = self.dtime
 
             if (
-                self.time + dt > next_time - self.err_num
+                self.time + dt > next_time - time_tol
             ):  # if dt is too high, it is reduced to reach next_time
                 self.dtime = next_time - self.time
             else:
@@ -1396,6 +1641,33 @@ class NonLinear(Problem):
                 max_subiter, tol_nr
             )
 
+            increment_ratio = 0.0
+            if convergence and max_increment:
+                increment_ratio, limited = self._increment_ratio(max_increment)
+                if increment_ratio > 1:
+                    message = (
+                        f"The change of '{limited}' over the increment is "
+                        f"{increment_ratio:.3g} times its max_increment limit"
+                    )
+                    if not update_dt:
+                        self.to_start()
+                        raise RuntimeError(
+                            message + " - Reduce the time step or use update_dt = True"
+                        )
+                    if self.print_info > 0:
+                        print(message + " - dt {:.5f} rejected".format(self.dtime))
+                    # same reduction as CalculiX DELTMX, from the step really taken
+                    dt = self.dtime * 0.85 / increment_ratio
+                    if dt < dt_min:
+                        self.to_start()
+                        raise RuntimeError(
+                            "Current time step is inferior to the specified minimal "
+                            "time step (dt_min): the max_increment limit of "
+                            f"'{limited}' cannot be met"
+                        )
+                    restart = True
+                    continue
+
             if convergence:
                 self.time = self.time + self.dtime  # update time value
                 self.__iter += 1
@@ -1408,7 +1680,13 @@ class NonLinear(Problem):
                     )
 
                 # Check if dt can be increased
-                if update_dt and nb_nr_iter <= dt_increase_niter and dt == self.dtime:
+                if (
+                    update_dt
+                    and nb_nr_iter <= dt_increase_niter
+                    and dt == self.dtime
+                    # a larger step would be rejected by max_increment
+                    and 1.25 * increment_ratio <= 0.85
+                ):
                     dt *= 1.25
                     if dt_max is not None:
                         dt = min(dt, dt_max)
@@ -1444,6 +1722,27 @@ class NonLinear(Problem):
         # is that of the previous one, or of a failed attempt)
         self._dtime_prev = self.dtime
         self.set_start(True, callback)
+
+    def _increment_ratio(self, max_increment):
+        """Largest change over the increment divided by its limit, and its name.
+
+        Nodes where a variable is prescribed (Dirichlet) are not counted.
+        """
+        if np.isscalar(self._dU):
+            return 0.0, None
+        prescribed = np.zeros(len(self._dU), dtype=bool)
+        # without MPC the slave dofs are the Dirichlet ones
+        blocked = getattr(self, "_dof_blocked", None)
+        if blocked is None:
+            blocked = self._dof_slave
+        prescribed[np.fromiter(blocked, dtype=int)] = True
+        change = np.where(prescribed, 0.0, np.abs(self._dU))
+        worst, name = 0.0, None
+        for variable, limit in max_increment.items():
+            ratio = np.max(self._get_vect_component(change, variable)) / limit
+            if ratio > worst:
+                worst, name = ratio, variable
+        return worst, name
 
     @property
     def assembly(self):
