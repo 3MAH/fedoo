@@ -1401,6 +1401,7 @@ class NonLinear(Problem):
         callback: Callable[[Problem, ...], None] | None = None,
         exec_callback_at_each_iter: bool | None = None,
         dt_max: float | None = None,
+        max_increment: dict[str, float] | None = None,
     ) -> None:
         """Solve the non linear problem using the newton-raphson algorithm.
 
@@ -1427,6 +1428,17 @@ class NonLinear(Problem):
             Maximum time increment. The initial ``dt`` and subsequent
             adaptive increases are capped to this value. If omitted, the time
             increment has no upper bound other than output and end times.
+        max_increment: dict, optional
+            Largest change allowed over one time increment for the nodal
+            values of the given variables, e.g. ``{"Temp": 10.0}``. A key is
+            a variable name (``"Temp"``, ``"DispX"``) or a vector name
+            (``"Disp"``: largest component). Nodes where the variable is
+            prescribed by a Dirichlet condition are not checked. A converged
+            increment exceeding a limit is rejected and restarted with the
+            time increment multiplied by ``0.85 * limit / change``; the time
+            increment is not increased while the change stays close to the
+            limit. Requires ``update_dt=True``: with a fixed time increment an
+            exceeded limit raises ``RuntimeError``. If omitted, no limit.
         max_subiter: int, optional
             Maximal number of newton raphson iteration allowed for each time
             increment, after the initial linear guess.
@@ -1486,6 +1498,17 @@ class NonLinear(Problem):
             if dt_max < dt_min:
                 raise ValueError("dt_max should be greater than or equal to dt_min.")
             dt = min(dt, dt_max)
+        if max_increment:
+            unknown = [
+                name
+                for name in max_increment
+                if name not in self.space.list_variables()
+                and name not in self.space.list_vectors()
+            ]
+            if unknown:
+                raise ValueError(f"max_increment: unknown variable(s) {unknown}.")
+            if any(not limit > 0 for limit in max_increment.values()):
+                raise ValueError("max_increment limits should be strictly positive.")
         if max_subiter is None:
             max_subiter = self.nr_parameters["max_subiter"]
         if dt_increase_niter is None:
@@ -1572,6 +1595,33 @@ class NonLinear(Problem):
                 max_subiter, tol_nr
             )
 
+            increment_ratio = 0.0
+            if convergence and max_increment:
+                increment_ratio, limited = self._increment_ratio(max_increment)
+                if increment_ratio > 1:
+                    message = (
+                        f"The change of '{limited}' over the increment is "
+                        f"{increment_ratio:.3g} times its max_increment limit"
+                    )
+                    if not update_dt:
+                        self.to_start()
+                        raise RuntimeError(
+                            message + " - Reduce the time step or use update_dt = True"
+                        )
+                    if self.print_info > 0:
+                        print(message + " - dt {:.5f} rejected".format(self.dtime))
+                    # same reduction as CalculiX DELTMX, from the step really taken
+                    dt = self.dtime * 0.85 / increment_ratio
+                    if dt < dt_min:
+                        self.to_start()
+                        raise RuntimeError(
+                            "Current time step is inferior to the specified minimal "
+                            "time step (dt_min): the max_increment limit of "
+                            f"'{limited}' cannot be met"
+                        )
+                    restart = True
+                    continue
+
             if convergence:
                 self.time = self.time + self.dtime  # update time value
                 self.__iter += 1
@@ -1584,7 +1634,13 @@ class NonLinear(Problem):
                     )
 
                 # Check if dt can be increased
-                if update_dt and nb_nr_iter <= dt_increase_niter and dt == self.dtime:
+                if (
+                    update_dt
+                    and nb_nr_iter <= dt_increase_niter
+                    and dt == self.dtime
+                    # a larger step would be rejected by max_increment
+                    and 1.25 * increment_ratio <= 0.85
+                ):
                     dt *= 1.25
                     if dt_max is not None:
                         dt = min(dt, dt_max)
@@ -1620,6 +1676,27 @@ class NonLinear(Problem):
         # is that of the previous one, or of a failed attempt)
         self._dtime_prev = self.dtime
         self.set_start(True, callback)
+
+    def _increment_ratio(self, max_increment):
+        """Largest change over the increment divided by its limit, and its name.
+
+        Nodes where a variable is prescribed (Dirichlet) are not counted.
+        """
+        if np.isscalar(self._dU):
+            return 0.0, None
+        prescribed = np.zeros(len(self._dU), dtype=bool)
+        # without MPC the slave dofs are the Dirichlet ones
+        blocked = getattr(self, "_dof_blocked", None)
+        if blocked is None:
+            blocked = self._dof_slave
+        prescribed[np.fromiter(blocked, dtype=int)] = True
+        change = np.where(prescribed, 0.0, np.abs(self._dU))
+        worst, name = 0.0, None
+        for variable, limit in max_increment.items():
+            ratio = np.max(self._get_vect_component(change, variable)) / limit
+            if ratio > worst:
+                worst, name = ratio, variable
+        return worst, name
 
     @property
     def assembly(self):
