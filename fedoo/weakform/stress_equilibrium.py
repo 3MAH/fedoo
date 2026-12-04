@@ -433,6 +433,10 @@ class StressEquilibrium(WeakFormBase):
                 np.zeros((6, assembly.n_gauss_points), order="F")
             )
         assembly.sv["DispGradient"] = 0
+        # tangent_mode="auto" of the material: the solver switches it per
+        # increment through _set_automatic_tangent
+        assembly._automatic_consistent_tangent = False
+        assembly.current._automatic_consistent_tangent = False
 
         if self.space.is_axisymmetric:
             # ``assembly.mesh`` is treated as the *reference* configuration:
@@ -720,6 +724,26 @@ class StressEquilibrium(WeakFormBase):
             # if updated lagragian method -> reset the mesh to the begining
             # of the increment
             assembly.set_disp(pb.get_disp())
+
+    # The solver switches an automatic tangent to the consistent one as soon
+    # as the residual has dropped (auto_tangent_switch_ratio), not only when it
+    # stalls: a continuum tangent converges linearly without stalling.
+    _automatic_tangent_on_progress = True
+
+    def _set_automatic_tangent(self, assembly, active):
+        """Select the consistent (True) or continuum (False) material tangent.
+
+        Only a constitutive law with ``supports_automatic_tangent`` (a Simcoon
+        law with ``tangent_mode="auto"``) takes part. The law reads the choice
+        at its next update: when the solver switches within an increment, it
+        updates the law again at the current iterate before assembling the
+        matrix of that iteration. Returns whether the weak form takes part.
+        """
+        if not getattr(self.constitutivelaw, "supports_automatic_tangent", False):
+            return False
+        assembly._automatic_consistent_tangent = active
+        assembly.current._automatic_consistent_tangent = active
+        return True
 
     def set_start(self, assembly, pb):
         """Start a new time increment."""

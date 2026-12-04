@@ -31,6 +31,9 @@ class NonLinear(Problem):
 
         self._err0 = None  # initial error for NR error estimation
         self._alpha = 1  # line search current parameter
+        # an automatic material tangent starts the retry of a failed
+        # increment with the consistent tangent
+        self._auto_tangent_retry = False
 
         self.nr_parameters = {
             "err0": None,  # default error for NR error estimation
@@ -45,6 +48,7 @@ class NonLinear(Problem):
             "assume_cvg_at_max_subiter": False,
             "check_early_divergence": True,
             "early_divergence_niter": 4,
+            "auto_tangent_switch_ratio": 0.1,
         }
         """Parameters to set the Newton-Raphson algorithm.
 
@@ -925,6 +929,19 @@ class NonLinear(Problem):
               Number of nonproductive iterations before early rejection. Ignored
               when check_early_divergence=False. Does not change the automatic
               tangent or adaptive stiffness triggers, or the immediate spike check.
+            * 'auto_tangent_switch_ratio': float in [0, 1), default = 0.1.
+              Automatic material tangent (Simcoon law with tangent_mode="auto"):
+              each increment starts with the continuum tangent and switches to
+              the consistent one once the error is below this ratio of its
+              reference, or below 10 times the tolerance (quadratic
+              convergence near the solution). The reference is 1 at the first
+              iteration (the normalized error: a small step switches at once)
+              and the error of the first iteration afterwards. The law is
+              evaluated once more at the switch, so that the matrix of that
+              iteration is already the consistent one. The switch also happens
+              when the error stalls, as for beams and shells, and the retry of
+              a failed increment starts with the consistent tangent. 0 keeps
+              only the stall and retry switches.
         """
         if criterion not in ["Displacement", "Force", "Work", "Fields"]:
             raise NameError(
@@ -977,6 +994,7 @@ class NonLinear(Problem):
             "assume_cvg_at_max_subiter",
             "check_early_divergence",
             "early_divergence_niter",
+            "auto_tangent_switch_ratio",
             "force_elastic_stiffness",
             "elastic_initial_guess",
             "ls_mode",
@@ -997,6 +1015,12 @@ class NonLinear(Problem):
                 or kargs[key] < 1
             ):
                 raise ValueError("early_divergence_niter must be a positive integer")
+            if key == "auto_tangent_switch_ratio" and not (
+                isinstance(kargs[key], (int, float, np.integer, np.floating))
+                and not isinstance(kargs[key], (bool, np.bool_))
+                and 0 <= kargs[key] < 1
+            ):
+                raise ValueError("auto_tangent_switch_ratio must be in [0, 1)")
             self.nr_parameters[key] = kargs[key]
 
         self.nr_parameters["criterion"] = criterion
@@ -1176,6 +1200,7 @@ class NonLinear(Problem):
     def _set_automatic_consistent_tangent(self, active):
         """Visit participating weak forms, including assembly/weak-form sums."""
         self._automatic_consistent_tangent_changed = False
+        self._automatic_tangent_on_progress = False
 
         def visit(assembly):
             if hasattr(assembly, "list_assembly"):
@@ -1191,7 +1216,14 @@ class NonLinear(Problem):
                 )
                 if wf._set_automatic_tangent(assembly, active):
                     count += 1
-                    self._automatic_consistent_tangent_changed |= previous != active
+                    on_progress = getattr(wf, "_automatic_tangent_on_progress", False)
+                    self._automatic_tangent_on_progress |= on_progress
+                    # A material tangent is read by the law at its next update:
+                    # the installed matrix stays valid and must not be
+                    # reassembled from the stored (elastic, after set_start)
+                    # tangent. Structural tangents (beams, shells) are.
+                    if not on_progress:
+                        self._automatic_consistent_tangent_changed |= previous != active
             return count
 
         return visit(self.assembly)
@@ -1220,6 +1252,19 @@ class NonLinear(Problem):
 
         automatic_tangent = self._set_automatic_consistent_tangent(False) > 0
         consistent_tangent_active = False
+        tangent_on_progress = automatic_tangent and self._automatic_tangent_on_progress
+        if tangent_on_progress and self._auto_tangent_retry:
+            # retry of a failed increment: the smaller step starts consistent
+            changed = self._automatic_consistent_tangent_changed
+            self._set_automatic_consistent_tangent(True)
+            self._automatic_consistent_tangent_changed |= changed
+            consistent_tangent_active = True
+        switch_ratio = self.nr_parameters.get("auto_tangent_switch_ratio", 0.1)
+        switch_threshold = 10 * (
+            1.0 if self.nr_parameters["criterion"] == "Fields" else tol_nr
+        )
+        first_error = None
+        refresh_material_tangent = False
         if self._automatic_consistent_tangent_changed:
             # The preceding attempt may have left a consistent matrix installed.
             self.assembly.current.assemble_global_mat("matrix")
@@ -1311,9 +1356,25 @@ class NonLinear(Problem):
                     unproductive_iterations = 0
                 else:
                     unproductive_iterations += 1
-                if not consistent_tangent_active and unproductive_iterations >= 3:
+                progressed = False
+                if tangent_on_progress and not consistent_tangent_active:
+                    # reference: the normalized scale (1) at the first
+                    # iteration, then the error of that first iteration
+                    reference = 1.0 if first_error is None else first_error
+                    if first_error is None:
+                        first_error = error
+                    progressed = switch_ratio > 0 and (
+                        error <= switch_ratio * reference or error < switch_threshold
+                    )
+                if not consistent_tangent_active and (
+                    progressed or unproductive_iterations >= 3
+                ):
                     self._set_automatic_consistent_tangent(True)
                     consistent_tangent_active = True
+                    # a material law computed its tangent at the update above:
+                    # evaluate it again so that this iteration already
+                    # assembles the consistent tangent
+                    refresh_material_tangent = tangent_on_progress
                     progress_reference = error
                     unproductive_iterations = 0
                     consecutive_increases = consecutive_decreases = 0
@@ -1397,8 +1458,9 @@ class NonLinear(Problem):
             # --------------- Solve --------------------------------------------------------
             subiter += 1  # start a new nr iteration
             self.update(
-                compute="matrix", updateWeakForm=False
+                compute="matrix", updateWeakForm=refresh_material_tangent
             )  # assemble the tangeant matrix
+            refresh_material_tangent = False
 
             if adaptive_stiffness:
                 KT = self.__assembly.current.get_global_matrix()
@@ -1669,6 +1731,7 @@ class NonLinear(Problem):
                     continue
 
             if convergence:
+                self._auto_tangent_retry = False
                 self.time = self.time + self.dtime  # update time value
                 self.__iter += 1
 
@@ -1700,6 +1763,7 @@ class NonLinear(Problem):
                     )
                 if update_dt:
                     dt *= 0.25
+                    self._auto_tangent_retry = True
 
                     if dt < dt_min:
                         # roll back to the last converged increment so accessors

@@ -89,6 +89,23 @@ Known gaps and planned work, not yet in a release. An item moves to
 
 ### Changed
 
+- `Simcoon` laws choose their tangent automatically by default
+  (`tangent_mode="auto"`). Each increment starts with the continuum tangent,
+  robust on a large step, and the nonlinear solver switches the law to the
+  algorithmic (consistent) tangent once the error is below
+  `auto_tangent_switch_ratio` (new Newton-Raphson parameter, default 0.1) of
+  its reference, or when it stalls; the law is evaluated once more at the
+  switch so that the iteration already uses the consistent tangent. A retried
+  increment starts with the algorithmic tangent. The default was the continuum
+  tangent (`1`) unless `integrator="closest_point"` was given, so that the
+  unified SMA laws, which simcoon >= 2.5 integrates with the closest point by
+  default, converged linearly. On a non-proportional plastic test the
+  automatic tangent needs as many Newton iterations as the algorithmic one
+  (9 against 72 for the continuum tangent), and it keeps the robustness of the
+  continuum tangent on large fixed steps (`tests/test_octet.py`, where the
+  algorithmic tangent alone diverges). Pass `tangent_mode=1` or `2` to fix the
+  tangent.
+
 - **simcoon 2.7 is required.** Importing fedoo with an older simcoon raises an
   ``ImportError`` that says so. The finite-strain weak forms convert the simcoon
   tangent (a Kirchhoff box) to ``dS/dE`` with the ``Lt_convert`` keys
