@@ -101,10 +101,10 @@ def test_return_mapping_options_reach_simcoon(options):
         assert getattr(material, key) == value
 
 
-def test_default_tangent_mode_follows_the_integrator():
+def test_default_tangent_mode_is_automatic_for_every_integrator():
     law = fd.constitutivelaw.Simcoon
-    assert law(*PLASTIC).tangent_mode == 1
-    assert law(*PLASTIC, integrator="closest_point").tangent_mode == 2
+    assert law(*PLASTIC).tangent_mode == "auto"
+    assert law(*PLASTIC, integrator="closest_point").tangent_mode == "auto"
     explicit = law(*PLASTIC, tangent_mode=0, integrator="closest_point")
     assert explicit.tangent_mode == 0
     assert law(*PLASTIC).ncp == "fischer_burmeister"

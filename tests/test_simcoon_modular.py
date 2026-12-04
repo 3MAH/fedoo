@@ -71,9 +71,9 @@ def test_simcoon_constructors_accept_keyword_name():
     )
 
     assert legacy.name == "legacy_name"
-    assert legacy.tangent_mode == 1
+    assert legacy.tangent_mode == "auto"
     assert modular_material.name == "modular_name"
-    assert modular_material.tangent_mode == 1
+    assert modular_material.tangent_mode == "auto"
 
 
 def test_modular_labels_follow_multiple_mechanism_state_layout():

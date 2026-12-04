@@ -358,16 +358,21 @@ mechanics. The anisotropy axes are those of the global frame and are not
 convected.
 
 **Heat equation.** The conductivity :math:`\mathbf{k}` is a constant scalar
-or symmetric positive-semidefinite tensor, given in the current global axes:
-the spatial flux is :math:`\mathbf{q} = -\mathbf{k}\, \nabla_x T`. Its Piola
+or symmetric positive-semidefinite *material* tensor, given in the reference
+global axes. It follows the rotation :math:`\mathbf{R}` of the polar
+decomposition :math:`\mathbf{F} = \mathbf{R}\mathbf{U}`, like the anisotropy
+of the law: the spatial flux is
+:math:`\mathbf{q} = -\mathbf{R}\,\mathbf{k}\,\mathbf{R}^T \nabla_x T`, and a
+rigid rotation of the body does not change its conduction. The Piola
 transform :math:`\mathbf{Q} = J \mathbf{F}^{-1} \mathbf{q}` gives the
 conductivity of the reference configuration,
 
 .. math::
 
    \mathbf{Q} = -\mathbf{K}_0\, \nabla_X T, \qquad
-   \mathbf{K}_0 = J\, \mathbf{F}^{-1}\, \mathbf{k}\, \mathbf{F}^{-T},
+   \mathbf{K}_0 = J\, \mathbf{U}^{-1}\, \mathbf{k}\, \mathbf{U}^{-1},
 
+which is :math:`J k\, \mathbf{C}^{-1}` for an isotropic conductivity,
 and the weak form is
 
 .. math::

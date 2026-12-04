@@ -893,7 +893,7 @@ class MechanicalUMAT(Mechanical3D):
             assembly.sv["Wm"],
             self.get_temp_gp(assembly, pb),
             ndi=ndi,
-            tangent_mode=self.tangent_mode,
+            tangent_mode=self._tangent_mode_for(assembly),
             start=True,
             corate=corate,
         )
@@ -1026,7 +1026,7 @@ class MechanicalUMAT(Mechanical3D):
             assembly.sv_start["Wm"],
             self.get_temp_gp(assembly, pb),
             ndi=ndi,
-            tangent_mode=self.tangent_mode,
+            tangent_mode=self._tangent_mode_for(assembly),
             start=False,
             corate=corate,
             **options,
@@ -1096,6 +1096,15 @@ class MechanicalUMAT(Mechanical3D):
     def set_start(self, assembly, pb):
         if self.use_elastic_lt:
             assembly.sv["TangentMatrix"] = assembly.sv["ElasticMatrix"]
+
+    def _tangent_mode_for(self, assembly):
+        """Tangent selector handed to the UMAT callback for ``assembly``.
+
+        The base class forwards ``tangent_mode`` unchanged. A subclass that
+        supports an automatic tangent resolves it here from the state the
+        solver sets on the assembly (see ``StressEquilibrium``).
+        """
+        return self.tangent_mode
 
     def get_temp_gp(self, assembly, pb):
         """Return the current temperature field at Gauss points, if any."""

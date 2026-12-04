@@ -102,6 +102,23 @@ Known gaps and planned work, not yet in a release. An item moves to
 
 ### Changed
 
+- `Simcoon` laws choose their tangent automatically by default
+  (`tangent_mode="auto"`). Each increment starts with the continuum tangent,
+  robust on a large step, and the nonlinear solver switches the law to the
+  algorithmic (consistent) tangent once the error is below
+  `auto_tangent_switch_ratio` (new Newton-Raphson parameter, default 0.1) of
+  its reference, or when it stalls; the law is evaluated once more at the
+  switch so that the iteration already uses the consistent tangent. A retried
+  increment starts with the algorithmic tangent. The default was the continuum
+  tangent (`1`) unless `integrator="closest_point"` was given, so that the
+  unified SMA laws, which simcoon >= 2.5 integrates with the closest point by
+  default, converged linearly. On a non-proportional plastic test the
+  automatic tangent needs as many Newton iterations as the algorithmic one
+  (9 against 72 for the continuum tangent), and it keeps the robustness of the
+  continuum tangent on large fixed steps (`tests/test_octet.py`, where the
+  algorithmic tangent alone diverges). Pass `tangent_mode=1` or `2` to fix the
+  tangent.
+
 - **simcoon 2.7 is required.** Importing fedoo with an older simcoon raises an
   ``ImportError`` that says so. The finite-strain weak forms convert the simcoon
   tangent (a Kirchhoff box) to ``dS/dE`` with the ``Lt_convert`` keys
@@ -154,6 +171,13 @@ Known gaps and planned work, not yet in a release. An item moves to
 
 ### Fixed
 
+- **Anisotropic conductivity in the reference form of the heat equation** is
+  objective: the conductivity is a material tensor in the reference axes that
+  follows the rotation of the body, `K0 = J U^-1 k U^-1`, with its exact
+  deformation tangent. It was a constant spatial tensor (`J F^-1 k F^-T`), so
+  a rigid rotation changed the conduction of an anisotropic solid. Isotropic
+  conductivity is unchanged; `assembly.sv["HeatFlux"]` is the spatial flux
+  of the rotated tensor.
 - **The ``Fields`` criterion can group unknowns tied by constraints.** A key
   of ``fields`` may be a tuple of names checked as one field, e.g.
   ``("Disp", "MeanStrain")``: with periodic boundary conditions the criterion
@@ -255,11 +279,6 @@ Known gaps and planned work, not yet in a release. An item moves to
   of an assembly in the core (the walk is written out in `problem`, `time` and
   `weakform`), and shared helpers for the neighbouring thermo-mechanical
   tests.
-- **Tensor conductivity in finite strain** is pulled back as
-  `J F^-1 k F^-T` with a constant spatial `k`, which is not objective for an
-  anisotropic tensor under large rotations. A material conductivity `k0`
-  convected by the stretch (`J U^-1 k0 U^-1`) is the candidate; isotropic
-  conductivity is not affected.
 
 ## [1.2.0] - 2026-11-20
 
