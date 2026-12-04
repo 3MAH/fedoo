@@ -568,9 +568,10 @@ Results
 * ``assembly.sv["Wm"]`` and ``assembly.sv["Wt"]`` are the mechanical and
   thermal works kept by Simcoon, ``assembly.sv["Statev"]`` the state
   variables of the law.
-* In finite strain, ``assembly.sv["HeatFlux"]`` and
-  ``assembly.sv["ReferenceHeatFlux"]`` are the spatial heat flux
-  :math:`\mathbf{q}` and its reference counterpart :math:`\mathbf{Q}`.
+* ``assembly.sv["HeatFlux"]`` is the heat flux :math:`\mathbf{q}` at the
+  Gauss points, of shape ``(3, n_gauss_points)``. In finite strain it is the
+  spatial flux, and ``assembly.sv["ReferenceHeatFlux"]`` is its reference
+  counterpart :math:`\mathbf{Q}`.
 
 Validation
 ----------
