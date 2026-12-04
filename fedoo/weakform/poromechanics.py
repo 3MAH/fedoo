@@ -512,6 +512,9 @@ class PoroMassStorage(WeakFormBase):
     checkerboard pressure oscillations.
     """
 
+    # K_pp = (1/M)/dt and K_pu = alpha/dt
+    tangent_depends_on_dt = True
+
     def __init__(self, fluid_props, name="", space=None):
         WeakFormBase.__init__(self, name, space)
         self.fluid_props = fluid_props

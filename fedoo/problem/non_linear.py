@@ -73,7 +73,7 @@ class NonLinear(Problem):
         self.tmax = 1
         self.time = 0
         self.dtime = 0
-        self._dtime_prev = 0  # dt of the last completed increment
+        self._dtime_prev = 0  # dt of the previous attempt (completed or rejected)
         # True while set_start closes an increment that has been solved
         # (read by the time integrators, see set_start)
         self._increment_solved = False
@@ -1043,12 +1043,38 @@ class NonLinear(Problem):
             return xbc == 0
         return not np.any(xbc)
 
+    def _tangent_depends_on_dt(self):
+        """True if a weak form of the assembly has a dt-dependent tangent."""
+        return any(
+            getattr(wf, "tangent_depends_on_dt", False)
+            for wf in self._iter_leaf_weakforms(self.assembly)
+        )
+
+    def _time_step_changed(self):
+        """True if the time step differs from the one of the previous attempt.
+
+        The comparison is relative: with ``save_at_exact_time`` the time step
+        is computed as ``next_time - time`` and varies in the last bits from
+        one increment to the next, even when it is constant.
+        """
+        return abs(self.dtime - self._dtime_prev) > 1e-9 * abs(self.dtime)
+
     def elastic_prediction(self, keep_tangent=False):
         """Solve the elastic prediction of a new increment.
 
-        keep_tangent: do not touch the tangent matrix. Used by the
-        adaptive-stiffness restart, which has just installed the "safe"
-        elastic matrix on purpose.
+        The prediction reuses the tangent matrix of the last iteration of the
+        previous increment. The matrix assembled at the beginning of the
+        increment is installed instead when no matrix is available yet, or
+        when the time step changed and the tangent depends on it: time
+        integrators attached to the problem, or a weak form declaring
+        ``tangent_depends_on_dt`` (poromechanics).
+
+        Parameters
+        ----------
+        keep_tangent : bool, default=False
+            If True, the tangent matrix is not modified. Used by the
+            adaptive-stiffness restart, which has just installed the "safe"
+            elastic matrix on purpose.
         """
         # update the boundary conditions with the time variation
         self._alpha = 1
@@ -1062,18 +1088,22 @@ class NonLinear(Problem):
             pass
         elif np.isscalar(self.get_A()) and self.get_A() == 0:
             self._update_a()
-        elif self.time_integrators and self.dtime != self._dtime_prev:
+        elif self._time_step_changed() and (
+            self.time_integrators or self._tangent_depends_on_dt()
+        ):
             # A transient tangent carries the 1/(beta dt^2) inertia term, so
             # the matrix of the previous increment is wrong by (dt_prev/dt)^2
-            # once the time step changed -- x16 after the standard x0.25 cut,
-            # which wrecks the prediction exactly when the solver is already
-            # struggling. set_start/to_start have just re-assembled at the new
-            # dt, so this only installs that matrix. NB: gated on an actual
-            # integrator (the "compiled" flag is set even with none attached).
-            # Other dt-dependent tangents on a plain NonLinear -- the legacy
-            # ImplicitDynamic weak form, poromechanics, damping stabilization
-            # -- keep the previous behavior; covering them would need a
-            # `dt_dependent` property carried by the weak forms.
+            # once the time step changed. set_start has just re-assembled at
+            # the new dt, so this only installs that matrix (after a rejected
+            # increment, to_start has already installed it). NB: gated on an
+            # actual integrator (the "compiled" flag is set even with none
+            # attached), or on a weak form declaring `tangent_depends_on_dt`.
+            # An increment accepted on its prediction never re-assembles the
+            # matrix: it would be solved for the old time step.
+            # Not covered: the legacy ImplicitDynamic weak form and the
+            # damping stabilization, which do not declare the flag, and
+            # rate-dependent constitutive laws, whose cached tangent was
+            # computed with the old time step whatever the matrix installed.
             self._update_a()
 
         self._update_d(

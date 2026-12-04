@@ -73,6 +73,11 @@ Known gaps and planned work, not yet in a release. An item moves to
   bilinear operator to a nodal vector, and a weak form can return a nodal
   internal vector through ``get_nodal_vector``: a lumped storage term has a
   residual that matches its matrix.
+- **`tangent_depends_on_dt` attribute of weak forms** (`False` by default,
+  `True` for `PoroMassStorage`): declares a tangent matrix that depends on the
+  time step, e.g. a rate term discretized as `1 / dt`. The nonlinear solver
+  then refreshes the matrix used for the prediction of an increment when the
+  time step changed.
 - **``NonLinear.nlsolve(max_increment={"Temp": 10.0})``** limits the change of
   the nodal values of a variable (or of a vector such as ``"Disp"``) over one
   time increment. A converged increment exceeding a limit is rejected, rolled
@@ -117,9 +122,23 @@ Known gaps and planned work, not yet in a release. An item moves to
   macroscopic trial. A positive-duration strain hold still advances the
   microscopic material state. An extra rollback snapshot is allocated only
   for a cell that commits an intermediate microscopic substep.
+- **Poromechanics results with a varying time step** may differ from previous
+  versions for the increments that were accepted on their prediction (see the
+  fix below). Runs with a constant time step are not affected.
+- **Prediction matrix refresh on a time step change** now ignores round-off:
+  the time step is compared with a relative tolerance. With
+  `save_at_exact_time` a constant time step varies in its last bits, which
+  refreshed the matrix on arbitrary increments of transient problems.
 
 ### Fixed
 
+- **Poromechanics prediction after a time step change**: the prediction of an
+  increment whose time step differs from the previous one now uses the tangent
+  of the new time step. The matrix of the previous increment was reused, with
+  its `alpha / dt` coupling and `(1 / M) / dt` storage blocks, so an increment
+  accepted on its prediction (typically with the `"Displacement"` criterion
+  while the load is held) drained the fluid as if it lasted the previous time
+  step (`tests/test_poromech_dt_change.py`).
 - **Uncoupled ``HeatEquation`` sharing an assembly with UL mechanics.** The
   temperature gradient of the residual was taken on the reference mesh and
   the conduction operator on the updated one: the tangent matrix was not the
