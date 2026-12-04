@@ -112,6 +112,15 @@ Known gaps and planned work, not yet in a release. An item moves to
 
 ### Fixed
 
+- **Uncoupled ``HeatEquation`` sharing an assembly with UL mechanics.** The
+  temperature gradient of the residual was taken on the reference mesh and
+  the conduction operator on the updated one: the tangent matrix was not the
+  derivative of the residual (7 Newton iterations instead of 2 for a steady
+  conduction through a stretched bar). The equation is now assembled on the
+  reference configuration, gradients and measure, capacity included: the
+  system is the one obtained next to TL mechanics. Converged steady
+  temperatures are unchanged; a transient analysis with a volume change now
+  uses the reference capacity.
 - **A coupled material split over two summed assemblies** now raises
   `ValueError` instead of silently losing the thermoelastic coupling: sum the
   weak forms before `Assembly.create`.

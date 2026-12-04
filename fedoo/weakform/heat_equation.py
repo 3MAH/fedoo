@@ -91,11 +91,11 @@ class HeatEquation(WeakFormBase):
           soon as the mechanics is in finite strain (or an ``F`` field is
           supplied in ``assembly.sv``). An uncoupled thermal material keeps
           the heat equation of the small-strain case, also next to
-          finite-strain mechanics: it is integrated on the configuration of
-          the assembly (reference with TL mechanics, current with UL
-          mechanics in the same assembly, so the two differ by the volume
-          change). It uses the reference-configuration form only in a
-          heat-only assembly given an ``F`` field.
+          finite-strain mechanics: it is written on the reference
+          configuration, with the conductivity and the capacity of the
+          undeformed body, and is the same next to TL and UL mechanics. It
+          uses the pulled-back conductivity below only in a heat-only
+          assembly given an ``F`` field.
         * True or 'TL': reference integration with the pulled-back
           conductivity :math:`J \\mathbf{F}^{-1} \\mathbf{k}
           \\mathbf{F}^{-T}`, a consistent capacity and a nonsymmetric
@@ -255,18 +255,22 @@ class HeatEquation(WeakFormBase):
             return self._get_reference_equation(assembly, pb)
         K = self.constitutivelaw.thermal_conductivity
 
+        op_grad, op_grad_vir = self.__op_grad_temp, self.__op_grad_temp_vir
+        weight = reference_volume_weight(assembly)
+        if not np.isscalar(weight):
+            # updated mesh (UL mechanics): reference gradients and measure,
+            # so that the equation is the one assembled next to TL mechanics
+            F = deformation_gradient(assembly)[0]
+            op_grad = reference_derivatives(assembly, "Temp", F)
+            op_grad_vir = [0 if op == 0 else op.virtual for op in op_grad]
+
         diff_op = sum(
             [
                 0
-                if self.__op_grad_temp_vir[i] == 0
-                else self.__op_grad_temp_vir[i]
+                if op_grad_vir[i] == 0
+                else op_grad_vir[i]
                 * sum(
-                    [
-                        0
-                        if self.__op_grad_temp[j] == 0
-                        else self.__op_grad_temp[j] * K[i][j]
-                        for j in range(3)
-                    ]
+                    [0 if op_grad[j] == 0 else op_grad[j] * K[i][j] for j in range(3)]
                 )
                 for i in range(3)
             ]
@@ -277,8 +281,8 @@ class HeatEquation(WeakFormBase):
         diff_op += sum(
             [
                 0
-                if self.__op_grad_temp_vir[i] == 0
-                else self.__op_grad_temp_vir[i]
+                if op_grad_vir[i] == 0
+                else op_grad_vir[i]
                 * sum(
                     [
                         temp_grad[j] * K[i][j]
@@ -307,6 +311,8 @@ class HeatEquation(WeakFormBase):
                     for i in range(6)
                     if strain[i] != 0
                 )
+        if not np.isscalar(weight):
+            diff_op = diff_op * weight
         return diff_op - self._consistent_capacity(assembly, pb)
 
     def _get_reference_equation(self, assembly, pb):
@@ -417,8 +423,8 @@ class HeatCapacity(WeakFormBase):
 
     def get_weak_equation(self, assembly, pb):
         rho_c = self.constitutivelaw.density * self.constitutivelaw.specific_heat
-        if _finite_heat(assembly, pb, self.nlgeom, self.constitutivelaw):
-            rho_c *= reference_volume_weight(assembly)
+        # reference measure on an updated mesh (unity otherwise)
+        rho_c = rho_c * reference_volume_weight(assembly)
 
         op_temp = self.space.variable(
             "Temp"
@@ -440,8 +446,8 @@ class HeatCapacity(WeakFormBase):
 
     def get_weak_equation_for_value(self, assembly, pb, value):
         rho_c = self.constitutivelaw.density * self.constitutivelaw.specific_heat
-        if _finite_heat(assembly, pb, self.nlgeom, self.constitutivelaw):
-            rho_c *= reference_volume_weight(assembly)
+        # reference measure on an updated mesh (unity otherwise)
+        rho_c = rho_c * reference_volume_weight(assembly)
         return rho_c * self.space.variable("Temp").virtual * value
 
     @property
