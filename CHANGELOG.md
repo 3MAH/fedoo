@@ -4,17 +4,128 @@ All notable changes to fedoo are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and fedoo aims to follow
 semantic versioning.
 
+## In progress
+
+Known gaps and planned work, not yet in a release. An item moves to
+**Unreleased** with the pull request that closes it.
+
+- Material frame of the coupled thermo-mechanical material:
+  `set_local_frame` is refused (`NotImplementedError`) by
+  `SimcoonThermoMechanical`, which therefore runs in global axes: an ELIST or
+  ELORT law cannot be oriented, and there is no coupled unidirectional ply. To
+  do: run the law in the local material frame given as a rotation (strain in;
+  stress, tangent and coupling terms out) and rotate the conductivity with it.
+- Coupled laws still missing from `SimcoonThermoMechanical`: a general
+  anisotropic stiffness (21 constants, Simcoon's `ELANI`, not in
+  Simcoon 2.7), properties varying over the assembly (`props` is one vector)
+  and a volumetric heat source.
+- An anisotropy layer common to every physics. Today each physics handles
+  material orientation on its own: the mechanical laws rotate their stiffness
+  with `set_local_frame`, the coupled thermo-mechanical material has no
+  orientation, and poromechanics has isotropic permeability and Biot
+  coefficient. Target: one material frame per integration point, given as a
+  rotation, owned by the material and shared by all its physics; every
+  material tensor (stiffness, expansion, conductivity, permeability, Biot
+  tensor) is given in that local frame, as a scalar, its principal values or
+  its full components, and rotated to the global axes by the same code, in
+  small and finite strain.
+
 ## [Unreleased]
 
 ### Added
 
+- Thermo-mechanical coupling by summing StressEquilibrium and HeatEquation
+  with a shared material, in 3D and plane strain. The coupled constitutive
+  laws are Simcoon's: ``SimcoonThermoMechanical`` serves every ``umat_T`` law
+  (ELISO, ELIST, ELORT, EPICP, EPKCP, EPJCK, ZENER, ZENNK, PRONK, shape memory
+  alloys), with both coupling blocks and undamped endpoint Newmark
+  compatibility. The native elastic laws stay purely mechanical. The theory
+  (entropy balance, heat of an increment, weak forms, block system, finite
+  strain) is described in ``docs/thermomechanical.rst``, and
+  ``examples/thermal/thermomechanical_monolithic.py`` is a gallery example.
+- ``HeatEquation(material, lumped_capacity=True)``: opt-in row-sum lumped heat
+  capacity for a coupled material. The term ``(M_L - M_C)(T - T_n)/dt`` of the
+  constant ``rho*c_p`` is added to the heat equation and to its tangent: the
+  undershoot of a thermal shock below a mesh Fourier number of 1/6 goes from
+  28 % of the jump to none on ``quad4``/``hex8`` (the phase-dependent capacity
+  of the shape memory alloy laws stays consistent). ``lumped_capacity`` also
+  selects the capacity of an uncoupled
+  heat equation (lumped by default).
+- A Fields Newton criterion with independent absolute/relative residual
+  tolerances and optional reference scales per field, including MPC reduction.
+- The default Force criterion checks the displacement and temperature fields
+  separately on a coupled problem (largest relative error of the two), since a
+  single norm over forces and heat flows lets one field hide the other. A field
+  whose reactions vanish (free thermal expansion) converges once its residual
+  reaches the round-off level of the assembled fluxes.
+- A monolithic thermal expansion example (small strain, TL and UL), and
+  documentation of supported modes and current limits.
+- ``SimcoonThermoMechanical`` runs in finite strain (TL or UL mechanics with a
+  TL heat equation) under Simcoon's total form, on the material logarithmic
+  strain. Heat conduction uses TL geometry, pulled-back conductivity and its
+  consistent deformation tangent; the heat is per unit reference volume.
+  ``reference_temperature`` sets the stress-free temperature; omitted, the
+  initial temperature is kept. The evaluations made when a step is committed
+  or rolled back do not advance the state of a rate-dependent law. The
+  property and state-variable layout is left to Simcoon (only ``rho > 0`` and
+  ``c_p > 0`` are checked). Requires Simcoon >= 2.7.
 - ``Assembly.lumped_operator_apply`` applies the row-sum lumped matrix of a
   bilinear operator to a nodal vector, and a weak form can return a nodal
   internal vector through ``get_nodal_vector``: a lumped storage term has a
   residual that matches its matrix.
 
+### Changed
+
+- **simcoon 2.7 is required.** Importing fedoo with an older simcoon raises an
+  ``ImportError`` that says so. The finite-strain weak forms convert the simcoon
+  tangent (a Kirchhoff box) to ``dS/dE`` with the ``Lt_convert`` keys
+  ``DtauDe_2_DSDE``, ``DtauDe_JaumannDD_2_DSDE`` and
+  ``DtauDe_GreenNaghdiDD_2_DSDE``. The ``DsigmaDe_*`` keys used before did the
+  same conversion up to simcoon 2.6 and are Cauchy conversions (a factor ``J``)
+  from 2.7 on. Results are unchanged.
+- **Heat of a thermo-mechanical increment (simcoon 2.7).** Simcoon 2.7
+  returns the heat of a
+  thermo-mechanical increment on the logarithmic mean temperature: the stored
+  heat is exactly ``rho c_p (T - T_n)``, so conduction conserves the energy
+  (the dynamic energy balance is second order with conduction too) and a
+  lumped capacity removes the undershoot of a thermal shock of any size. It
+  also refuses ``T <= 0``, ``rho <= 0`` and ``c_p <= 0`` at the start of a
+  thermo-mechanical law: temperatures are absolute, in kelvin.
+- **`HeatEquation` and `HeatCapacity` take `nlgeom=None` by default** (was
+  `False`). A thermo-mechanical material follows the mechanical geometry and
+  switches to the reference-configuration form in finite strain; an uncoupled
+  thermal material keeps the heat equation of the small-strain case, as
+  before, unless a heat-only assembly is given an `F` field. With
+  `nlgeom=True`/`'TL'` the heat assembly is nonsymmetric (`assume_sym=False`).
+- **Heat and mechanics with different materials emit a `UserWarning`**: the
+  problem is solved without thermo-mechanical coupling terms.
+- **``FE2`` accepts ``micro_nr_options``** for the microscopic Newton-Raphson
+  criterion, tolerance (default 0.05), and other existing solver settings.
+  The time of a microscopic problem now follows the macroscopic
+  time (it restarted from 0 at each update), and the outputs added to a
+  microscopic problem are written once per converged macroscopic increment
+  instead of at every Newton-Raphson iteration. A cell that does not converge
+  is cut by 4, down to 1e-6 of the macroscopic increment, before rejecting the
+  macroscopic trial. A positive-duration strain hold still advances the
+  microscopic material state. An extra rollback snapshot is allocated only
+  for a cell that commits an intermediate microscopic substep.
+
 ### Fixed
 
+- **A coupled material split over two summed assemblies** now raises
+  `ValueError` instead of silently losing the thermoelastic coupling: sum the
+  weak forms before `Assembly.create`.
+- **`SimcoonThermoMechanical` nonpositive temperature**: a Newton iterate below
+  absolute zero is a failed increment (the time step is reduced) instead of an
+  uncaught `ValueError`; an unset initial `Temp` field stays a `ValueError`.
+- **`SimcoonThermoMechanical` heat balance**: the heat of the increment
+  returned by `umat_T` is divided by the time increment, so that the thermal
+  balance no longer depends on `dt`.
+- **`Fields` reference norm** no longer contains the residual of unloaded free
+  DOFs; a relative tolerance alone on a field without reaction nor nodal load
+  raises a clear `ValueError` instead of never converging.
+- **Density of a coupled material**: a density that differs from `props[0]` of
+  `SimcoonThermoMechanical` raises `ValueError` instead of being overwritten.
 - **Transient ``HeatEquation``: the lumped capacity is now lumped in the
   residual too.** The capacity matrix was row-sum lumped while the storage
   residual was integrated at the Gauss points, so the matrix was not the
@@ -36,29 +147,6 @@ semantic versioning.
   (``tmax=2e-8`` stopped at 1e-8 with half of the load, ``tmax=1e-8`` solved
   nothing). The tolerance is now relative to the simulated time span; results
   for usual durations are unchanged.
-
-### Changed
-
-- **simcoon 2.7 is required.** Importing fedoo with an older simcoon raises an
-  ``ImportError`` that says so. The finite-strain weak forms convert the simcoon
-  tangent (a Kirchhoff box) to ``dS/dE`` with the ``Lt_convert`` keys
-  ``DtauDe_2_DSDE``, ``DtauDe_JaumannDD_2_DSDE`` and
-  ``DtauDe_GreenNaghdiDD_2_DSDE``. The ``DsigmaDe_*`` keys used before did the
-  same conversion up to simcoon 2.6 and are Cauchy conversions (a factor ``J``)
-  from 2.7 on. Results are unchanged.
-- **``FE2`` accepts ``micro_nr_options``** for the microscopic Newton-Raphson
-  criterion, tolerance (default 0.05), and other existing solver settings.
-  The time of a microscopic problem now follows the macroscopic
-  time (it restarted from 0 at each update), and the outputs added to a
-  microscopic problem are written once per converged macroscopic increment
-  instead of at every Newton-Raphson iteration. A cell that does not converge
-  is cut by 4, down to 1e-6 of the macroscopic increment, before rejecting the
-  macroscopic trial. A positive-duration strain hold still advances the
-  microscopic material state. An extra rollback snapshot is allocated only
-  for a cell that commits an intermediate microscopic substep.
-
-### Fixed
-
 - **The ``FE2`` constitutive law advanced its microscopic problems at every
   update.** Each update of the macroscopic problem (one per Newton-Raphson
   iteration) solved the cells with ``nlsolve``, which commits their state, and
@@ -91,6 +179,22 @@ semantic versioning.
   and small strain dynamics are unchanged; UL dynamic results with a volume
   change do change, and now match the total Lagrangian ones. The rotary
   inertia of beams and shells is weighted in the same way.
+
+### Planned improvements
+
+- **Heat-only `HeatEquation(nlgeom="TL")` keeps a nonsymmetric assembly**
+  (`assume_sym=False`) although its operator is symmetric without a `Disp`
+  variable: only an extra assembly and factorization cost. The option should
+  follow the presence of mechanics in the assembly.
+- **Refactoring left for later**: one shared iterator over the leaf weak forms
+  of an assembly in the core (the walk is written out in `problem`, `time` and
+  `weakform`), and shared helpers for the neighbouring thermo-mechanical
+  tests.
+- **Tensor conductivity in finite strain** is pulled back as
+  `J F^-1 k F^-T` with a constant spatial `k`, which is not objective for an
+  anisotropic tensor under large rotations. A material conductivity `k0`
+  convected by the stretch (`J U^-1 k0 U^-1`) is the candidate; isotropic
+  conductivity is not affected.
 
 ## [1.2.0] - 2026-11-20
 
