@@ -149,6 +149,21 @@ Known gaps and planned work, not yet in a release. An item moves to
 
 ### Fixed
 
+- **``StressEquilibriumMixed`` in finite strain did not balance the Cauchy
+  stress.** The law is evaluated on the isochoric gradient and returns a
+  Kirchhoff stress, which was integrated on the current volume in UL (forces
+  multiplied by ``J``) and paired with the Green-Lagrange strain in TL: on a
+  20 % uniaxial compression the axial force was 8.5 % (UL) and 36 % (TL) too
+  low, and TL and UL converged to different solutions. The tangent kept the
+  volumetric stiffness of the law and took 20 to 40 Newton-Raphson iterations
+  per increment. Both formulations now assemble the same residual and the
+  same exact tangent (4 iterations on that case), and reproduce
+  ``StressEquilibrium`` with a law whose volumetric energy is
+  ``K/2 ln(J)^2``. ``assembly.sv["Stress"]`` is the Cauchy stress (it was the
+  Kirchhoff one) and ``Pressure`` is the Kirchhoff pressure ``-K ln(J)``; the
+  Cauchy pressure is ``Pressure / J``. ``PoroMechanics`` inherits the fix; the
+  small-strain form is unchanged. A discarded trial no longer leaves the
+  isochoric stress and strain in the committed state.
 - **``assembly.sv["HeatSourceConverged"]`` of a coupled material** was
   replaced by the heat source of a null step when a commit closed no
   increment, as at the start of a second ``nlsolve``. It now keeps the source
