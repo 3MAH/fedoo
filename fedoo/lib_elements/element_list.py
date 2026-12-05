@@ -14,8 +14,8 @@ from fedoo.lib_elements.quadrangle import (
 )
 
 # from fedoo.lib_elements.plate import *
-from fedoo.lib_elements.tetrahedron import Tet4, Tet10, Tet10r
-from fedoo.lib_elements.triangle import Tri3, Tri3r, Tri3Bubble, Tri6
+from fedoo.lib_elements.tetrahedron import Tet4, Tet4r, Tet10, Tet10r
+from fedoo.lib_elements.triangle import Tri3, Tri3r, Tri3Bubble, Tri6, Tri6r
 from fedoo.lib_elements.wedge import Wed6, Wed15, Wed18
 
 _dict_elements = {
@@ -27,6 +27,7 @@ _dict_elements = {
     "tri3": Tri3,
     "tri3r": Tri3r,
     "tri6": Tri6,
+    "tri6r": Tri6r,
     "tri3bubble": Tri3Bubble,
     "quad4": Quad4,
     "quad4r": Quad4r,
@@ -34,6 +35,7 @@ _dict_elements = {
     "quad8": Quad8,
     "quad9": Quad9,
     "tet4": Tet4,
+    "tet4r": Tet4r,
     "tet10": Tet10,
     "tet10r": Tet10r,
     "hex8": Hex8,
@@ -58,13 +60,16 @@ _dict_default_n_gp = {
     "lin2interface": 2,
     "quad4interface": 4,
     "tri3": 3,
+    "tri3r": 1,
     "tri6": 7,
+    "tri6r": 3,
     "tri3bubble": 3,
     "quad4": 4,
     "quad4hourglass": 1,
     "quad8": 9,
     "quad9": 9,
     "tet4": 4,
+    "tet4r": 1,
     "tet10": 15,
     "tet10r": 4,
     "hex8": 8,
@@ -105,7 +110,7 @@ def get_node_elm_coordinates(element, nNd_elm=None):
     elif element == "lin2interface":
         if nNd_elm == 4:
             return np.c_[[0.0, 1.0, 0.0, 1.0]]
-    elif element in ["tri3", "tri6", "tri3bubble"]:
+    elif element in ["tri3", "tri3r", "tri6", "tri6r", "tri3bubble"]:
         if nNd_elm == 3:
             return np.c_[[0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
         elif nNd_elm == 4:
@@ -131,7 +136,7 @@ def get_node_elm_coordinates(element, nNd_elm=None):
                 [-1.0, 1.0, 1.0, -1.0, -1.0, 1.0, 1.0, -1.0],
                 [-1.0, -1.0, 1.0, 1.0, -1.0, -1.0, 1.0, 1.0],
             ]
-    elif element in ["tet4", "tet10", "tet10r"]:
+    elif element in ["tet4", "tet4r", "tet10", "tet10r"]:
         if nNd_elm == 4:
             return np.c_[
                 [0.0, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]

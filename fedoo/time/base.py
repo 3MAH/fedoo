@@ -3,11 +3,36 @@
 import warnings
 
 from fedoo.core.assembly import Assembly
+from fedoo.core.assembly_sum import AssemblySum
 from fedoo.core.base import AssemblyBase
 from fedoo.core.time_evolution import normalize_time_evolution
 from fedoo.core.weakform import WeakFormSum
 
 _STAB_TOL = 1e-12
+
+
+def _insert_before(root, leaf, new):
+    """Insert ``new`` just before ``leaf`` in the sum holding it.
+
+    Return the root of the tree: a new sum when ``root`` is ``leaf``.
+    """
+    if root is leaf:
+        return AssemblySum([new, leaf])
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        if not isinstance(node, AssemblySum):
+            continue
+        children = node.list_assembly
+        for i, child in enumerate(children):
+            if child is leaf:
+                children.insert(i, new)
+                new.associated_assembly_sum = node
+                if node._reload != "all":
+                    node._reload = [i] + [j + (j >= i) for j in node._reload]
+                return root
+        stack.extend(children)
+    return root
 
 
 def warn_if_conditionally_stable(beta, gamma, alpha_m=0.0, alpha_f=0.0, context=""):
@@ -65,14 +90,43 @@ class TimeIntegratorBase:
     is_explicit = False
 
     def compile_assembly(self, assembly, evolution=None):
-        """Compile compatible weakforms in an assembly tree in place."""
+        """Compile compatible weakforms in an assembly tree.
+
+        The leaves are compiled in place. The returned root is a new
+        ``AssemblySum`` when ``assembly`` is a leaf that needs a separate
+        storage assembly (see :meth:`_split_storage`).
+        """
         evolution = normalize_time_evolution(evolution or self.evolution)
-        for leaf in assembly.iter_leaf():
-            if isinstance(leaf, Assembly) and leaf.weakform is not None:
-                leaf.weakform = self.compile_weakform(leaf.weakform, evolution)
-            elif isinstance(leaf, AssemblyBase):
-                self._compile_assembly_level_provider(leaf)
+        leaves = list(assembly.iter_leaf())
+        for leaf in leaves:
+            if not isinstance(leaf, Assembly) or leaf.weakform is None:
+                if isinstance(leaf, AssemblyBase):
+                    self._compile_assembly_level_provider(leaf)
+                continue
+            compiled = self.compile_weakform(leaf.weakform, evolution)
+            if compiled is not leaf.weakform:
+                storage = self._split_storage(leaf, compiled)
+                if storage is None:
+                    leaf.weakform = compiled
+                else:
+                    leaf._storage_assembly = storage
+            # also re-attach the storage of a leaf compiled in another tree
+            storage = getattr(leaf, "_storage_assembly", None)
+            if storage is not None and not all(
+                part in leaves for part in storage.iter_leaf()
+            ):
+                assembly = _insert_before(assembly, leaf, storage)
         return assembly
+
+    def _split_storage(self, leaf, compiled):
+        """Return a separate storage assembly for ``leaf``, or None.
+
+        Called when a leaf is compiled. An integrator whose storage needs
+        another element or quadrature than ``leaf`` sets the remaining terms
+        as ``leaf.weakform`` and returns the storage assembly, which is
+        placed just before ``leaf``. None keeps ``compiled`` in ``leaf``.
+        """
+        return None
 
     def compile_weakform(self, weakform, evolution=None):
         """Return a time-integrated version of ``weakform`` when applicable."""

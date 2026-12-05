@@ -1,36 +1,28 @@
 Installation
 =================================
 
-Installation using conda with recommanded dependencies: 
+This documentation covers Fedoo |fedoo_version|. It requires Python
+|python_requirement|.
 
-.. code-block:: none
+Install the published release from `PyPI <https://pypi.org/project/fedoo/>`_:
 
-    $ conda install -c conda-forge -c set3mah fedoo
-
-Minimal installation with pip:
-
-.. code-block:: none
+.. code-block:: console
 
     $ pip install fedoo
 
-The required dependencies that are automatically installed with fedoo are:
+Pip installs the required packages automatically: |core_requirements|.
+`Simcoon <https://simcoon.readthedocs.io/en/latest/>`_ provides nonlinear
+material models, including finite-strain models.
 
-    * `Numpy <https://numpy.org/>`_
+A Conda package is also available from the
+`set3mah channel <https://anaconda.org/set3mah/fedoo>`_:
 
-    * `Scipy <https://scipy.org/>`_ mainly for sparse matrices.
+.. code-block:: console
 
-In addition, the conda package also includes some recommended dependencies:
+    $ conda install -c conda-forge -c set3mah fedoo
 
-    * `Simcoon <https://simcoon.readthedocs.io/en/latest/>`_
-      brings a lot of features (finite strain, non-linear constitutive
-      laws, ...). fedoo requires ``simcoon >= 2.7``. Simcoon can be
-      installed using conda or pip.
-
-    * `PyVista <https://docs.pyvista.org/version/stable/>`_
-      for results visualization and mesh utils.
-
-    * An efficient sparse matrix solver (pypardiso, python-mumps or
-      petsc4py) depending on the processor as described below.
+Check the channel's available versions when you need a specific release.
+You can also run the pip command from an activated Conda environment.
 
 
 Full pip install
@@ -41,7 +33,7 @@ It is also possible to install fedoo with all recommended dependencies
 
 .. code-block:: none
 
-    $ pip install fedoo[all]
+    $ pip install "fedoo[all]"
 
 This installs the following optional groups: ``solver``, ``plot``,
 ``test``, ``ipc``, ``io`` and ``zstd``. Zstandard compression for FDH5 can
@@ -57,7 +49,7 @@ To enable the viewer, you can install the dependencies explicitly:
 
 .. code-block:: none
 
-    $ pip install fedoo[all] pyvistaqt pyqt5
+    $ pip install "fedoo[all]" pyvistaqt pyqt5
 
 Alternatively, use the ``gui`` install group that includes ``pyvistaqt``
 and ``pyside6``:
@@ -74,22 +66,22 @@ You can also install optional groups individually:
 
 .. code-block:: none
 
-    $ pip install fedoo[solver]      # fast sparse solver (pypardiso, or python-mumps on macOS/arm64)
-    $ pip install fedoo[plot]        # matplotlib + pyvista
-    $ pip install fedoo[simcoon]     # simcoon
-    $ pip install fedoo[ipc]         # IPC contact (ipctk)
-    $ pip install fedoo[gui]         # pyvistaqt + pyside6
+    $ pip install "fedoo[solver]"   # platform-specific sparse solver
+    $ pip install "fedoo[plot]"     # Matplotlib and PyVista
+    $ pip install "fedoo[ipc]"      # IPC contact (ipctk)
+    $ pip install "fedoo[io]"       # optional mesh I/O (meshlane)
+    $ pip install "fedoo[zstd]"     # Zstandard compression for FDH5
+    $ pip install "fedoo[plot,gui]" # interactive Qt viewer
 
 
 Sparse solvers
 --------------
 
-It is highly recommended to install a fast direct sparse matrix solver
-to improve performances. fedoo dispatches to the first one available in
-this priority order: pypardiso → python-mumps → petsc4py:
+Fedoo's default direct solver tries pypardiso, python-mumps, and petsc4py
+in that order. If none are available, it uses SciPy's sparse direct solver.
 
-    * `Pypardiso <https://pypi.org/project/pypardiso/>`_
-      for intel processors (binding to the pardiso solver).
+    * `PyPardiso <https://pypi.org/project/pypardiso/>`_
+      provides the PARDISO solver on x86-64 Windows and Linux.
 
     * `python-mumps <https://pypi.org/project/python-mumps/>`_
       standalone Python bindings for the MUMPS direct solver. Recommended
@@ -102,14 +94,8 @@ this priority order: pypardiso → python-mumps → petsc4py:
       Use this if you need PETSc's iterative solvers or MPI parallelism.
 
     * `Scikit-umfpack <https://scikit-umfpack.github.io/scikit-umfpack/>`_
-      optional fallback to ``python-mumps``. Detected automatically if
-      installed, useful in very specific cases (e.g. very small problems,
-      or as a serial backup). Not included in ``[solver]`` extras because
-      its install can be tricky on some platforms; install it manually if
-      you need it.
-
-To be able to launch the fedoo viewer, the module
-`pyvistaqt <https://qtdocs.pyvista.org/>`_ is also required.
+      optional UMFPACK backend for SciPy's sparse solver. Install it
+      separately if you want to use that backend.
 
 .. note::
 
@@ -136,21 +122,3 @@ To be able to launch the fedoo viewer, the module
         $ python -c "import numpy; numpy.show_config()"
         $ otool -L $(python -c 'import numpy.linalg._umath_linalg as m; print(m.__file__)')   # macOS
         $ ldd  $(python -c 'import numpy.linalg._umath_linalg as m; print(m.__file__)')      # Linux
-
-
-Simcoon
--------
-
-Many features (such as finite strain and non-linear constitutive laws) require
-Simcoon to be installed. Simcoon is available via both pip and conda.
-To install Simcoon individually, use either:
-
-.. code-block:: none
-
-    $ conda install -c conda-forge -c set3mah simcoon
-
-Or:
-
-.. code-block:: none
-
-    $ pip install simcoon

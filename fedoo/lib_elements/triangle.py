@@ -25,7 +25,20 @@ class ElementTriangle(Element2D):
             return np.array(
                 [[1 / 3, 1 / 3], [1 / 5, 1 / 5], [3 / 5, 1 / 5], [1 / 5, 3 / 5]]
             )
-        elif n_elm_gp == 7:  # ordre exacte 5
+        elif n_elm_gp == 6:  # exact through degree 4
+            a = 0.445948490915965
+            b = 0.091576213509771
+            return np.array(
+                [
+                    [a, a],
+                    [1 - 2 * a, a],
+                    [a, 1 - 2 * a],
+                    [b, b],
+                    [1 - 2 * b, b],
+                    [b, 1 - 2 * b],
+                ]
+            )
+        elif n_elm_gp == 7:  # exact through degree 5
             a = (6.0 + np.sqrt(15)) / 21
             b = 4.0 / 7 - a
             return np.array(
@@ -39,7 +52,7 @@ class ElementTriangle(Element2D):
                     [b, 1 - 2 * b],
                 ]
             )
-        elif n_elm_gp == 12:  # ordre exacte 6
+        elif n_elm_gp == 12:  # exact through degree 6
             a = 0.063089014491502
             b = 0.249286745170910
             c = 0.310352451033785
@@ -76,6 +89,10 @@ class ElementTriangle(Element2D):
             return np.array([1.0 / 6, 1.0 / 6, 1.0 / 6])
         elif n_elm_gp == 4:  # ordre exacte 3
             return np.array([-27.0 / 96, 25.0 / 96, 25.0 / 96, 25.0 / 96])
+        elif n_elm_gp == 6:  # exact through degree 4
+            w_a = 0.111690794839005
+            w_b = 0.054975871827661
+            return np.array([w_a, w_a, w_a, w_b, w_b, w_b])
         elif n_elm_gp == 7:  # ordre exacte 5
             AA_pg = (155.0 + np.sqrt(15)) / 2400
             BB_pg = 31.0 / 240 - AA_pg
@@ -198,3 +215,14 @@ class Tri6(ElementTriangle):
             )
             for x in xi
         ]
+
+
+class Tri6r(Tri6):
+    name = "tri6r"
+    default_n_gp = 3
+    n_nodes = 6
+
+    # Same quadratic interpolation as Tri6 with the 3-point rule, exact for
+    # the stiffness of a straight-sided element.
+    def __init__(self, n_elm_gp=3, **kargs):
+        Tri6.__init__(self, n_elm_gp, **kargs)

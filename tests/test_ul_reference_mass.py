@@ -18,6 +18,7 @@ def _system(
     elm_type="quad4",
     n_elm_gp=None,
     density=DENSITY,
+    separate_mass=False,
 ):
     fd.Assembly.delete_memory()
     fd.ModelingSpace(space)
@@ -27,9 +28,12 @@ def _system(
         mesh = fd.mesh.rectangle_mesh(nx=3, ny=3, x_min=1, x_max=2, elm_type=elm_type)
     law = fd.constitutivelaw.ElasticIsotrop(100, 0.2)
     law.set_density(density)
-    assembly = fd.Assembly.create(
-        fd.weakform.StressEquilibrium(law, nlgeom=nlgeom), mesh, n_elm_gp=n_elm_gp
-    )
+    weakform = fd.weakform.StressEquilibrium(law, nlgeom=nlgeom)
+    if dynamic and n_elm_gp is not None and not separate_mass:
+        inertia = fd.weakform.Inertia(density, space=weakform.space)
+        inertia.assembly_options["n_elm_gp"] = n_elm_gp
+        weakform.set_inertia(inertia)
+    assembly = fd.Assembly.create(weakform, mesh, n_elm_gp=n_elm_gp)
     pb = fd.problem.NonLinear(assembly)
     pb.set_solver("direct_scipy")
     if dynamic:
@@ -44,7 +48,7 @@ def _system(
             trial[i * n : (i + 1) * n] = (stretch - 1) * mesh.nodes[:, i]
     pb._dU = trial
     pb.update()
-    current = assembly.current
+    current = pb.assembly.current
     return current.get_global_matrix().toarray()[:n, :n], current.get_global_vector()
 
 
@@ -71,15 +75,21 @@ def test_axisymmetric_mass_does_not_follow_the_volume():
 
 
 @pytest.mark.parametrize(
-    "elm_type,n_elm_gp,density",
+    "elm_type,n_elm_gp,density,separate_mass",
     [
-        pytest.param("tri3", 4, DENSITY, id="signed-weights"),
-        pytest.param("quad4", 4, np.arange(1.0, 5.0), id="element-density"),
-        pytest.param("quad4", 9, DENSITY, id="nondefault-quadrature"),
+        pytest.param("tri3", 4, DENSITY, False, id="signed-weights"),
+        pytest.param("quad4", 4, np.arange(1.0, 5.0), False, id="element-density"),
+        pytest.param("quad4", 9, DENSITY, False, id="nondefault-quadrature"),
+        pytest.param("tri3", 1, DENSITY, True, id="separate-mass"),
     ],
 )
-def test_mass_and_inertial_force_match_tl(elm_type, n_elm_gp, density):
-    options = dict(elm_type=elm_type, n_elm_gp=n_elm_gp, density=density)
+def test_mass_and_inertial_force_match_tl(elm_type, n_elm_gp, density, separate_mass):
+    options = dict(
+        elm_type=elm_type,
+        n_elm_gp=n_elm_gp,
+        density=density,
+        separate_mass=separate_mass,
+    )
     inertia = {}
     for nlgeom in ("TL", "UL"):
         stiffness, internal_force = _system("2Dplane", nlgeom, False, **options)

@@ -633,6 +633,33 @@ def test_converged_heat_source_is_kept_for_the_outputs():
     np.testing.assert_allclose(converged, 0, atol=1e-8)
 
 
+@pytest.mark.parametrize("elm_type", ["tri3", "tri6"])
+@pytest.mark.parametrize("nlgeom", [False, "UL"])
+def test_coupled_problem_on_triangles_shares_the_standard_quadrature(elm_type, nlgeom):
+    """Mechanics and heat share the standard rule and one assembly."""
+    fd.ModelingSpace("2Dplane")
+    mesh = fd.mesh.rectangle_mesh(nx=4, ny=4, elm_type=elm_type)
+    material = fd.constitutivelaw.SimcoonThermoMechanical(
+        "ELISO", [1.0, 2.0, 100.0, 0.2, 1e-3], 1.0, reference_temperature=300
+    )
+    wf = fd.weakform.StressEquilibrium(material, nlgeom=nlgeom)
+    wf = wf + fd.weakform.HeatEquation(material)
+    assembly = fd.Assembly.create(wf, mesh)
+    pb = fd.problem.NonLinear(assembly)
+    pb.set_solver("direct_scipy")
+    pb.set_time_integrator(fd.time.FIRST_ORDER, fd.time.BackwardEuler())
+    pb.set_dof("Temp", 300)
+    left, right = mesh.find_nodes("X", 0), mesh.find_nodes("X", 1)
+    pb.bc.add("Dirichlet", left, "Disp", 0)
+    pb.bc.add("Dirichlet", left, "Temp", 300, start_value=300)
+    pb.bc.add("Dirichlet", right, "Temp", 320, start_value=300)
+    _field_criterion(pb)
+    pb.nlsolve(dt=0.25, tmax=1.0, update_dt=False, print_info=0)
+    assert assembly.n_elm_gp == {"tri3": 3, "tri6": 7}[elm_type]
+    assert 305 < pb.get_temp().mean() < 312
+    assert pb.get_disp("DispX").max() > 0.005
+
+
 def test_converged_heat_source_survives_a_commit_without_increment():
     """Starting another nlsolve must not replace it by the source of a null step."""
     pb, assembly, mesh = _clamped_block()
