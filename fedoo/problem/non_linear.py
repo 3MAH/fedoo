@@ -149,6 +149,13 @@ class NonLinear(Problem):
             return self._get_vect_component(self._U, name)
         return self._get_vect_component(self._U + self._dU, name)
 
+    def add_global_dof(self, variable_names, nb_new_dof=1, vector_name=None):
+        indices = super().add_global_dof(variable_names, nb_new_dof, vector_name)
+        # an initial field set before these unknowns existed: they start at zero
+        if not np.isscalar(self._U) and len(self._U) < self.n_dof:
+            self._U = np.pad(self._U, (0, self.n_dof - len(self._U)))
+        return indices
+
     def set_dof(self, name, value):
         """Set the initial converged degree-of-freedom field.
 
@@ -1612,6 +1619,8 @@ class NonLinear(Problem):
                 for name in max_increment
                 if name not in self.space.list_variables()
                 and name not in self.space.list_vectors()
+                and name not in self._global_dof._variable
+                and name not in self._global_dof._vector
             ]
             if unknown:
                 raise ValueError(f"max_increment: unknown variable(s) {unknown}.")

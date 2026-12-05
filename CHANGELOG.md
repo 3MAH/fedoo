@@ -149,6 +149,11 @@ Known gaps and planned work, not yet in a release. An item moves to
 
 ### Fixed
 
+- **Global unknowns in a nonlinear problem.** Setting an initial field with
+  `NonLinear.set_dof` before adding a constraint that creates global unknowns
+  (`PeriodicBC`, rigid ties) raised `IndexError`: the initial field is now
+  extended with zeros for the new unknowns. `nlsolve(max_increment=...)`
+  accepts the names of global unknowns, e.g. `"MeanStrain"` or `"E_yy"`.
 - **``StressEquilibriumMixed`` in finite strain did not balance the Cauchy
   stress.** The law is evaluated on the isochoric gradient and returns a
   Kirchhoff stress, which was integrated on the current volume in UL (forces
