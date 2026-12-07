@@ -29,63 +29,86 @@ Known gaps and planned work, not yet in a release. An item moves to
   tensor) is given in that local frame, as a scalar, its principal values or
   its full components, and rotated to the global axes by the same code, in
   small and finite strain.
+- Heat-only `HeatEquation(nlgeom="TL")` keeps a nonsymmetric assembly
+  (`assume_sym=False`) although its operator is symmetric without a `Disp`
+  variable: only an extra assembly and factorization cost. The option should
+  follow the presence of mechanics in the assembly.
+- Refactoring left for later: one shared iterator over the leaf weak forms of
+  an assembly in the core (the walk is written out in `problem`, `time` and
+  `weakform`), and shared helpers for the neighbouring thermo-mechanical
+  tests.
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-07
+
+fedoo 1.3 adds the thermo-mechanical coupling, with the thermo-mechanical laws
+of Simcoon in small and finite strain, and requires simcoon 2.7. It also
+brings a convergence criterion per field, a limit on the change of a variable
+per increment, reduced-integration triangles and tetrahedra, and corrections
+of the mixed formulation at finite strain, of the lumped heat capacity and of
+inertia in the updated Lagrangian formulation. Several defaults change: see
+**Migration**.
+
 ### Added
 
-- Thermo-mechanical coupling by summing StressEquilibrium and HeatEquation
-  with a shared material, in 3D and plane strain. The coupled constitutive
-  laws are Simcoon's: ``SimcoonThermoMechanical`` serves every ``umat_T`` law
-  (ELISO, ELIST, ELORT, EPICP, EPKCP, EPJCK, ZENER, ZENNK, PRONK, shape memory
-  alloys), with both coupling blocks and undamped endpoint Newmark
-  compatibility. The native elastic laws stay purely mechanical. The theory
-  (entropy balance, heat of an increment, weak forms, block system, finite
-  strain) is described in ``docs/thermomechanical.rst``, and
-  ``examples/thermal/thermomechanical_monolithic.py`` is a gallery example.
-- ``HeatEquation(material, lumped_capacity=True)``: opt-in row-sum lumped heat
-  capacity for a coupled material. The term ``(M_L - M_C)(T - T_n)/dt`` of the
-  constant ``rho*c_p`` is added to the heat equation and to its tangent: the
+- **Thermo-mechanical coupling.** Sum `StressEquilibrium` and `HeatEquation`
+  with the same `SimcoonThermoMechanical` material and create one assembly:
+  displacement and temperature are solved together, in 3D and plane strain, in
+  small or finite strain, with static or undamped Newmark mechanics. The laws
+  are those of Simcoon's `umat_T` (ELISO, ELIST, ELORT, EPICP, EPKCP, EPJCK,
+  ZENER, ZENNK, PRONK, shape memory alloys); the native elastic laws stay
+  purely mechanical. See `docs/thermomechanical.rst` for the theory and
+  `examples/thermal/thermomechanical_monolithic.py`.
+  - Temperatures are absolute, in kelvin. The initial `Temp` field is
+    mandatory (`ValueError` otherwise), and a Newton iterate below absolute
+    zero is a failed increment: the time step is reduced.
+  - `reference_temperature` sets the stress-free temperature; omitted, the
+    initial temperature is kept. `props` starts with the density and the
+    specific heat at constant stress; the rest of its layout is the one of
+    the law and is checked by Simcoon.
+  - The law returns the heat of the increment, storage included, on the
+    logarithmic mean temperature (simcoon 2.7): the stored heat is exactly
+    `rho c_p (T - T_n)`, conduction conserves the energy, and the energy
+    balance of a dynamic analysis is second order in the time step.
+  - In finite strain the law runs under Simcoon's total form, on the material
+    logarithmic strain, with TL or UL mechanics, which assemble the same
+    system. The heat equation is written on the reference configuration, with
+    the heat per unit reference volume. The conductivity is a material tensor
+    that follows the rotation of the body, `K0 = J U^-1 k U^-1`, with its
+    exact deformation tangent.
+  - The same coupled material in two assemblies created separately raises
+    `ValueError`, since the coupling terms would be lost. Heat and mechanics
+    with two different materials are solved without coupling terms, with a
+    `UserWarning`. A density that differs from `props[0]` raises
+    `ValueError`.
+  - `assembly.sv["HeatSourceConverged"]` holds the heat source of the last
+    solved increment, and `assembly.sv["HeatFlux"]` the heat flux of every
+    heat equation, coupled or not (`ReferenceHeatFlux` in finite strain).
+- **`HeatEquation(material, lumped_capacity=True)`**: row-sum lumped heat
+  capacity for a coupled material. The term `(M_L - M_C)(T - T_n)/dt` of the
+  constant `rho*c_p` is added to the heat equation and to its tangent: the
   undershoot of a thermal shock below a mesh Fourier number of 1/6 goes from
-  28 % of the jump to none on ``quad4``/``hex8`` (the phase-dependent capacity
-  of the shape memory alloy laws stays consistent). ``lumped_capacity`` also
-  selects the capacity of an uncoupled
-  heat equation (lumped by default).
-- A Fields Newton criterion with independent absolute/relative residual
-  tolerances and optional reference scales per field, including MPC reduction.
-- The default Force criterion checks the displacement and temperature fields
-  separately on a coupled problem (largest relative error of the two), since a
-  single norm over forces and heat flows lets one field hide the other. A field
-  whose reactions vanish (free thermal expansion) converges once its residual
-  reaches the round-off level of the assembled fluxes.
-- A monolithic thermal expansion example (small strain, TL and UL), and
-  documentation of supported modes and current limits.
-- ``SimcoonThermoMechanical`` runs in finite strain (TL or UL mechanics with a
-  TL heat equation) under Simcoon's total form, on the material logarithmic
-  strain. Heat conduction uses TL geometry, pulled-back conductivity and its
-  consistent deformation tangent; the heat is per unit reference volume.
-  ``reference_temperature`` sets the stress-free temperature; omitted, the
-  initial temperature is kept. The evaluations made when a step is committed
-  or rolled back do not advance the state of a rate-dependent law. The
-  property and state-variable layout is left to Simcoon (only ``rho > 0`` and
-  ``c_p > 0`` are checked). Requires Simcoon >= 2.7.
-- ``Assembly.lumped_operator_apply`` applies the row-sum lumped matrix of a
-  bilinear operator to a nodal vector, and a weak form can return a nodal
-  internal vector through ``get_nodal_vector``: a lumped storage term has a
-  residual that matches its matrix.
-- **`tangent_depends_on_dt` attribute of weak forms** (`False` by default,
-  `True` for `PoroMassStorage`): declares a tangent matrix that depends on the
-  time step, e.g. a rate term discretized as `1 / dt`. The nonlinear solver
-  then refreshes the matrix used for the prediction of an increment when the
-  time step changed.
-- **``NonLinear.nlsolve(max_increment={"Temp": 10.0})``** limits the change of
-  the nodal values of a variable (or of a vector such as ``"Disp"``) over one
-  time increment. A converged increment exceeding a limit is rejected, rolled
-  back and restarted with the time increment multiplied by
-  ``0.85 * limit / change``; the time increment is not increased while the
-  change stays close to the limit. Nodes prescribed by a Dirichlet condition
-  are not checked. With ``update_dt=False`` an exceeded limit raises
-  ``RuntimeError``. Without the option the time stepping is unchanged.
+  28 % of the jump to none on `quad4`/`hex8` (the phase-dependent capacity
+  of the shape memory alloy laws stays consistent). `lumped_capacity` also
+  selects the capacity of an uncoupled heat equation, lumped by default.
+- **`Fields` Newton criterion**: independent absolute and relative residual
+  tolerances and an optional reference per field, with the forces of
+  multi-point constraints reduced to their master unknowns. A key of
+  `fields` may be a tuple of names checked as one field, for unknowns tied by
+  constraints: `("Disp", "MeanStrain")` with periodic boundary conditions.
+  The reference of a field is the norm of its reactions and applied loads; a
+  relative tolerance alone on a field without reaction nor load raises
+  `ValueError`. The error of each field is kept in `pb.nr_errors`.
+- **`NonLinear.nlsolve(max_increment={"Temp": 10.0})`** limits the change of
+  the nodal values of a variable (or of a vector such as `"Disp"`, or of a
+  global unknown such as `"MeanStrain"`) over one time increment. A converged
+  increment exceeding a limit is rejected, rolled back and restarted with the
+  time increment multiplied by `0.85 * limit / change`; the time increment is
+  not increased while the change stays close to the limit. Nodes prescribed
+  by a Dirichlet condition are not checked. With `update_dt=False` an
+  exceeded limit raises `RuntimeError`. Without the option the time stepping
+  is unchanged.
 - **Reduced-integration triangles and tetrahedra `tri6r` and `tet4r`**, next
   to the existing `tri3r` and `tet10r`: 1 Gauss point for `tri3r` and `tet4r`,
   3 for `tri6r`, 4 for `tet10r`. Select them with
@@ -95,17 +118,40 @@ Known gaps and planned work, not yet in a release. An item moves to
   `tri3`, `tri6`, `tet4` and `tet10` are unchanged. `tri3r` now takes one
   Gauss point as an assembly element (it used the 3 points of the mesh rule
   with the same constant interpolation: results are identical).
-- Six-point triangle quadrature, exact through polynomial degree four.
-  Select it with `n_elm_gp=6`. The standard TRI6 rule remains at seven points.
-- Element and weak-form reference tables list available quadrature rules,
-  default point counts, and specialized interpolation choices.
+- **Six-point triangle quadrature**, exact through polynomial degree four.
+  Select it with `n_elm_gp=6`. The standard `tri6` rule remains at seven
+  points.
+- **Reference tables of the quadrature rules**: the element and weak-form
+  pages list the available rules, the default point counts and the
+  specialized interpolations.
+- **`tangent_depends_on_dt` attribute of weak forms** (`False` by default,
+  `True` for `PoroMassStorage`): declares a tangent matrix that depends on the
+  time step, e.g. a rate term discretized as `1 / dt`. The nonlinear solver
+  then refreshes the matrix used for the prediction of an increment when the
+  time step changed.
+- **`Assembly.lumped_operator_apply`** applies the row-sum lumped matrix of a
+  bilinear operator to a nodal vector, and a weak form can return a nodal
+  internal vector through `get_nodal_vector`: a lumped storage term has a
+  residual that matches its matrix.
+- **`FE2` accepts `micro_nr_options`** for the microscopic Newton-Raphson
+  criterion, tolerance (default 0.05) and other solver settings.
+- **`DataSet.plot` accepts `edge_subdivision` and `internal_edges`**: the
+  refinement of the edges of quadratic elements, and the edges inside a
+  volume.
 
 ### Changed
 
-- `Simcoon` laws choose their tangent automatically by default
-  (`tangent_mode="auto"`). Each increment starts with the continuum tangent,
-  robust on a large step, and the nonlinear solver switches the law to the
-  algorithmic (consistent) tangent once the error is below
+- **simcoon 2.7 is required.** Importing fedoo with an older simcoon raises an
+  `ImportError` that says so. The finite-strain weak forms convert the simcoon
+  tangent (a Kirchhoff box) to `dS/dE` with the `Lt_convert` keys
+  `DtauDe_2_DSDE`, `DtauDe_JaumannDD_2_DSDE` and
+  `DtauDe_GreenNaghdiDD_2_DSDE`. The `DsigmaDe_*` keys used before did the
+  same conversion up to simcoon 2.6 and are Cauchy conversions (a factor `J`)
+  from 2.7 on. Results are unchanged.
+- **`Simcoon` laws choose their tangent automatically**
+  (`tangent_mode="auto"`, the new default). Each increment starts with the
+  continuum tangent, robust on a large step, and the nonlinear solver switches
+  the law to the algorithmic (consistent) tangent once the error is below
   `auto_tangent_switch_ratio` (new Newton-Raphson parameter, default 0.1) of
   its reference, or when it stalls; the law is evaluated once more at the
   switch so that the iteration already uses the consistent tangent. A retried
@@ -116,45 +162,35 @@ Known gaps and planned work, not yet in a release. An item moves to
   automatic tangent needs as many Newton iterations as the algorithmic one
   (9 against 72 for the continuum tangent), and it keeps the robustness of the
   continuum tangent on large fixed steps (`tests/test_octet.py`, where the
-  algorithmic tangent alone diverges). Pass `tangent_mode=1` or `2` to fix the
-  tangent.
-
-- **simcoon 2.7 is required.** Importing fedoo with an older simcoon raises an
-  ``ImportError`` that says so. The finite-strain weak forms convert the simcoon
-  tangent (a Kirchhoff box) to ``dS/dE`` with the ``Lt_convert`` keys
-  ``DtauDe_2_DSDE``, ``DtauDe_JaumannDD_2_DSDE`` and
-  ``DtauDe_GreenNaghdiDD_2_DSDE``. The ``DsigmaDe_*`` keys used before did the
-  same conversion up to simcoon 2.6 and are Cauchy conversions (a factor ``J``)
-  from 2.7 on. Results are unchanged.
-- **Heat of a thermo-mechanical increment (simcoon 2.7).** Simcoon 2.7
-  returns the heat of a
-  thermo-mechanical increment on the logarithmic mean temperature: the stored
-  heat is exactly ``rho c_p (T - T_n)``, so conduction conserves the energy
-  (the dynamic energy balance is second order with conduction too) and a
-  lumped capacity removes the undershoot of a thermal shock of any size. It
-  also refuses ``T <= 0``, ``rho <= 0`` and ``c_p <= 0`` at the start of a
-  thermo-mechanical law: temperatures are absolute, in kelvin.
+  algorithmic tangent alone diverges).
+- **The default `Force` criterion is checked per field** when a problem has
+  displacement and temperature unknowns, coupled or not: the error is the
+  largest of the two residual norms, each divided by the reactions and loads
+  of its own field, since a single norm over forces and heat flows lets one
+  field hide the other. The other unknowns (rotations, global unknowns of a
+  periodic cell) are checked with the displacement. A field whose reactions
+  vanish (free thermal expansion) converges once its residual reaches the
+  round-off level of the assembled fluxes. With a constraint that ties the
+  temperature to another field, the single norm is kept.
 - **`HeatEquation` and `HeatCapacity` take `nlgeom=None` by default** (was
   `False`). A thermo-mechanical material follows the mechanical geometry and
   switches to the reference-configuration form in finite strain; an uncoupled
   thermal material keeps the heat equation of the small-strain case, as
   before, unless a heat-only assembly is given an `F` field. With
-  `nlgeom=True`/`'TL'` the heat assembly is nonsymmetric (`assume_sym=False`).
-- **Heat and mechanics with different materials emit a `UserWarning`**: the
-  problem is solved without thermo-mechanical coupling terms.
-- `Inertia` uses the mesh element and its standard rule by default. Combined
-  elements such as beams and shells retain their structural interpolation and
-  standard rule. Set `assembly_options` on the inertia weak form to choose
-  a different rule.
-  Newmark and generalized-alpha assemble inertia separately when its element
-  or quadrature differs from that of the stiffness.
-- Backward Euler lets heat capacity use its own quadrature. Heat capacity
+  `nlgeom=True`/`'TL'` the heat assembly is nonsymmetric
+  (`assume_sym=False`). `nlgeom=True` was ignored by the heat equation and
+  now selects the reference form.
+- **`Inertia` uses the mesh element and its standard rule by default.**
+  Combined elements such as beams and shells retain their structural
+  interpolation and standard rule. Set `assembly_options` on the inertia weak
+  form to choose a different rule. Newmark and generalized-alpha assemble
+  inertia separately when its element or quadrature differs from that of the
+  stiffness.
+- **Backward Euler lets heat capacity use its own quadrature.** Heat capacity
   uses the standard element rule by default and honors an explicit override
   in its `assembly_options`.
-- **``FE2`` accepts ``micro_nr_options``** for the microscopic Newton-Raphson
-  criterion, tolerance (default 0.05), and other existing solver settings.
-  The time of a microscopic problem now follows the macroscopic
-  time (it restarted from 0 at each update), and the outputs added to a
+- **`FE2` microscopic problems**: their time now follows the macroscopic time
+  (it restarted from 0 at each update), and the outputs added to a
   microscopic problem are written once per converged macroscopic increment
   instead of at every Newton-Raphson iteration. A cell that does not converge
   is cut by 4, down to 1e-6 of the macroscopic increment, before rejecting the
@@ -168,59 +204,45 @@ Known gaps and planned work, not yet in a release. An item moves to
   the time step is compared with a relative tolerance. With
   `save_at_exact_time` a constant time step varies in its last bits, which
   refreshed the matrix on arbitrary increments of transient problems.
+- **`DataSet.plot` and the viewer draw quadratic element edges through their
+  midside nodes by default.** For volume meshes, only the exterior faces are
+  extracted by default, which speeds up the edge overlay. Higher subdivisions
+  refine the edge overlay while the displayed faces stay piecewise linear.
+- **Plotting requires PyVista 0.47 or newer.**
 
 ### Fixed
 
-- **Global unknowns in a nonlinear problem.** Setting an initial field with
-  `NonLinear.set_dof` before adding a constraint that creates global unknowns
-  (`PeriodicBC`, rigid ties) raised `IndexError`: the initial field is now
-  extended with zeros for the new unknowns. `nlsolve(max_increment=...)`
-  accepts the names of global unknowns, e.g. `"MeanStrain"` or `"E_yy"`.
-- **``StressEquilibriumMixed`` in finite strain did not balance the Cauchy
+- **`StressEquilibriumMixed` in finite strain did not balance the Cauchy
   stress.** The law is evaluated on the isochoric gradient and returns a
   Kirchhoff stress, which was integrated on the current volume in UL (forces
-  multiplied by ``J``) and paired with the Green-Lagrange strain in TL: on a
+  multiplied by `J`) and paired with the Green-Lagrange strain in TL: on a
   20 % uniaxial compression the axial force was 8.5 % (UL) and 36 % (TL) too
   low, and TL and UL converged to different solutions. The tangent kept the
   volumetric stiffness of the law and took 20 to 40 Newton-Raphson iterations
   per increment. Both formulations now assemble the same residual and the
   same exact tangent (4 iterations on that case), and reproduce
-  ``StressEquilibrium`` with a law whose volumetric energy is
-  ``K/2 ln(J)^2``. ``assembly.sv["Stress"]`` is the Cauchy stress (it was the
-  Kirchhoff one) and ``Pressure`` is the Kirchhoff pressure ``-K ln(J)``; the
-  Cauchy pressure is ``Pressure / J``. ``PoroMechanics`` inherits the fix; the
+  `StressEquilibrium` with a law whose volumetric energy is
+  `K/2 ln(J)^2`. `assembly.sv["Stress"]` is the Cauchy stress (it was the
+  Kirchhoff one) and `Pressure` is the Kirchhoff pressure `-K ln(J)`; the
+  Cauchy pressure is `Pressure / J`. `PoroMechanics` inherits the fix; the
   small-strain form is unchanged. A discarded trial no longer leaves the
   isochoric stress and strain in the committed state.
-- **``assembly.sv["HeatSourceConverged"]`` of a coupled material** was
-  replaced by the heat source of a null step when a commit closed no
-  increment, as at the start of a second ``nlsolve``. It now keeps the source
-  of the last solved increment.
-- **``assembly.sv["HeatFlux"]`` in small strain.** The heat flux was only
-  stored by the reference-configuration form of the heat equation: asking for
-  it as an output of a small-strain problem raised ``NameError``. It is now
-  stored for every heat equation, coupled or not.
-- **Anisotropic conductivity in the reference form of the heat equation** is
-  objective: the conductivity is a material tensor in the reference axes that
-  follows the rotation of the body, `K0 = J U^-1 k U^-1`, with its exact
-  deformation tangent. It was a constant spatial tensor (`J F^-1 k F^-T`), so
-  a rigid rotation changed the conduction of an anisotropic solid. Isotropic
-  conductivity is unchanged; `assembly.sv["HeatFlux"]` is the spatial flux
-  of the rotated tensor.
-- **The ``Fields`` criterion can group unknowns tied by constraints.** A key
-  of ``fields`` may be a tuple of names checked as one field, e.g.
-  ``("Disp", "MeanStrain")``: with periodic boundary conditions the criterion
-  was refused (the constraints tie the displacement to the mean strain). On a
-  coupled problem with such unknowns, the default ``Force`` criterion now
-  checks the temperature apart from all the other unknowns instead of falling
-  back silently to a single norm over forces and heat flows.
-- **Poromechanics prediction after a time step change**: the prediction of an
-  increment whose time step differs from the previous one now uses the tangent
-  of the new time step. The matrix of the previous increment was reused, with
-  its `alpha / dt` coupling and `(1 / M) / dt` storage blocks, so an increment
-  accepted on its prediction (typically with the `"Displacement"` criterion
-  while the load is held) drained the fluid as if it lasted the previous time
-  step (`tests/test_poromech_dt_change.py`).
-- **Uncoupled ``HeatEquation`` sharing an assembly with UL mechanics.** The
+- **Transient `HeatEquation`: the lumped capacity is now lumped in the
+  residual too.** The capacity matrix was row-sum lumped while the storage
+  residual was integrated at the Gauss points, so the matrix was not the
+  derivative of the residual (off by 90 % at a small time step): a linear
+  transient step needed many Newton iterations, failed to converge below a
+  mesh Fourier number `k dt / (rho c h^2)` of about 0.25, and converged to
+  the consistent-capacity solution, with its undershoot under a thermal shock
+  (28 % of the jump on `quad4`/`hex8`). The storage now acts on the nodal
+  temperatures in both: one Newton iteration, and no undershoot at any time
+  step on linear elements. `HeatEquation(..., lumped_capacity=False)` gives
+  the consistent capacity, matrix and residual. Elements whose row sums are
+  not all positive (`quad8`, `hex20`, `tri6`, `tet10`) fall back to the
+  consistent capacity with a `UserWarning`: a row-sum lumped capacity is
+  unstable there. Results of transient thermal analyses change by the
+  difference between the two capacities.
+- **Uncoupled `HeatEquation` sharing an assembly with UL mechanics.** The
   temperature gradient of the residual was taken on the reference mesh and
   the conduction operator on the updated one: the tangent matrix was not the
   derivative of the residual (7 Newton iterations instead of 2 for a steady
@@ -229,44 +251,33 @@ Known gaps and planned work, not yet in a release. An item moves to
   system is the one obtained next to TL mechanics. Converged steady
   temperatures are unchanged; a transient analysis with a volume change now
   uses the reference capacity.
-- **A coupled material split over two summed assemblies** now raises
-  `ValueError` instead of silently losing the thermoelastic coupling: sum the
-  weak forms before `Assembly.create`.
-- **`SimcoonThermoMechanical` nonpositive temperature**: a Newton iterate below
-  absolute zero is a failed increment (the time step is reduced) instead of an
-  uncaught `ValueError`; an unset initial `Temp` field stays a `ValueError`.
-- **`SimcoonThermoMechanical` heat balance**: the heat of the increment
-  returned by `umat_T` is divided by the time increment, so that the thermal
-  balance no longer depends on `dt`.
-- **`Fields` reference norm** no longer contains the residual of unloaded free
-  DOFs; a relative tolerance alone on a field without reaction nor nodal load
-  raises a clear `ValueError` instead of never converging.
-- **Density of a coupled material**: a density that differs from `props[0]` of
-  `SimcoonThermoMechanical` raises `ValueError` instead of being overwritten.
-- **Transient ``HeatEquation``: the lumped capacity is now lumped in the
-  residual too.** The capacity matrix was row-sum lumped while the storage
-  residual was integrated at the Gauss points, so the matrix was not the
-  derivative of the residual (off by 90 % at a small time step): a linear
-  transient step needed many Newton iterations, failed to converge below a
-  mesh Fourier number ``k dt / (rho c h^2)`` of about 0.25, and converged to
-  the consistent-capacity solution, with its undershoot under a thermal shock
-  (28 % of the jump on ``quad4``/``hex8``). The storage now acts on the nodal
-  temperatures in both: one Newton iteration, and no undershoot at any time
-  step on linear elements. ``mat_lumping=False`` on the storage gives the
-  consistent capacity, matrix and residual. Elements whose row sums are not
-  all positive (``quad8``, ``hex20``, ``tri6``, ``tet10``) fall back to the
-  consistent capacity with a ``UserWarning``: a row-sum lumped capacity is
-  unstable there. Results of transient thermal analyses change by the
-  difference between the two capacities.
-- **``NonLinear.nlsolve`` no longer stops early on a very short analysis.**
-  The end-of-analysis tolerance ``err_num`` (1e-8) was an absolute time: with
-  ``tmax`` near 1e-8 the last increments were skipped without any message
-  (``tmax=2e-8`` stopped at 1e-8 with half of the load, ``tmax=1e-8`` solved
+- **Inertia with the updated Lagrangian formulation integrates the reference
+  mass.** The mass matrix was integrated on the updated mesh with the
+  reference density, so the mass followed the volume change (`det F`). The
+  density is now weighted by `dV0/dv`, also in `2Daxi` (reference radius). TL
+  and small strain dynamics are unchanged; UL dynamic results with a volume
+  change do change, and now match the total Lagrangian ones. The rotary
+  inertia of beams and shells is weighted in the same way.
+- **Poromechanics prediction after a time step change**: the prediction of an
+  increment whose time step differs from the previous one now uses the tangent
+  of the new time step. The matrix of the previous increment was reused, with
+  its `alpha / dt` coupling and `(1 / M) / dt` storage blocks, so an increment
+  accepted on its prediction (typically with the `"Displacement"` criterion
+  while the load is held) drained the fluid as if it lasted the previous time
+  step (`tests/test_poromech_dt_change.py`).
+- **`NonLinear.nlsolve` no longer stops early on a very short analysis.**
+  The end-of-analysis tolerance `err_num` (1e-8) was an absolute time: with
+  `tmax` near 1e-8 the last increments were skipped without any message
+  (`tmax=2e-8` stopped at 1e-8 with half of the load, `tmax=1e-8` solved
   nothing). The tolerance is now relative to the simulated time span; results
   for usual durations are unchanged.
-- **The ``FE2`` constitutive law advanced its microscopic problems at every
+- **Initial field set before the global unknowns exist.** `NonLinear.set_dof`
+  called before adding a constraint that creates global unknowns
+  (`PeriodicBC`, rigid ties) raised `IndexError`: the initial field is now
+  extended with zeros for the new unknowns.
+- **The `FE2` constitutive law advanced its microscopic problems at every
   update.** Each update of the macroscopic problem (one per Newton-Raphson
-  iteration) solved the cells with ``nlsolve``, which commits their state, and
+  iteration) solved the cells with `nlsolve`, which commits their state, and
   the next update applied the whole strain increment again on top of it: the
   n-th update of an increment returned n times the stress of an elastic cell
   (stresses and reactions twice too large on a linear problem, no convergence
@@ -275,38 +286,52 @@ Known gaps and planned work, not yet in a release. An item moves to
   when that increment has converged. On a clamped beam with a cell made of the
   macroscopic solid, the single-scale solution is recovered to 1e-15, elastic
   and elastoplastic.
-- **``FE2`` returned the elastic tangent of a cell that had yielded.** The
+- **`FE2` returned the elastic tangent of a cell that had yielded.** The
   homogenized tangent was computed after the commit of the cell, which had
   put the elastic matrix back for the next prediction. It is now computed from
   the tangent matrix assembled at the converged state of the cell.
-- **``FE2`` wrote the macroscopic stress, tangent and energy in the arrays
+- **`FE2` wrote the macroscopic stress, tangent and energy in the arrays
   shared with the start state of the increment**, so a cancelled increment
   could not be restored. Each update now writes in new arrays.
-- `DataSet.plot` and the viewer now draw quadratic element edges through
-  their midside nodes by default. For volume meshes, extracting only the
-  exterior faces by default speeds up the edge overlay. `DataSet.plot` accepts
-  `edge_subdivision` to control edge refinement and `internal_edges=True` to
-  include edges inside the volume. Higher subdivisions refine the edge overlay
-  while the displayed faces stay piecewise linear.
-- Plotting now requires PyVista 0.47 or newer.
-- **Inertia with the updated Lagrangian formulation integrates the reference
-  mass.** The mass matrix was integrated on the updated mesh with the
-  reference density, so the mass followed the volume change (`det F`). The
-  density is now weighted by `dV0/dv`, also in `2Daxi` (reference radius). TL
-  and small strain dynamics are unchanged; UL dynamic results with a volume
-  change do change, and now match the total Lagrangian ones. The rotary
-  inertia of beams and shells is weighted in the same way.
 
-### Planned improvements
+### Migration
 
-- **Heat-only `HeatEquation(nlgeom="TL")` keeps a nonsymmetric assembly**
-  (`assume_sym=False`) although its operator is symmetric without a `Disp`
-  variable: only an extra assembly and factorization cost. The option should
-  follow the presence of mechanics in the assembly.
-- **Refactoring left for later**: one shared iterator over the leaf weak forms
-  of an assembly in the core (the walk is written out in `problem`, `time` and
-  `weakform`), and shared helpers for the neighbouring thermo-mechanical
-  tests.
+- **Install simcoon 2.7 or newer.** fedoo 1.3 raises `ImportError` with an
+  older version. A script that calls `simcoon.Lt_convert` itself with the
+  `DsigmaDe_*_2_DSDE` keys to convert a Kirchhoff tangent must switch to the
+  `DtauDe_*_2_DSDE` keys: from simcoon 2.7 on, the `Dsigma*` keys convert a
+  Cauchy tangent (a factor `J`).
+- **Tangent of the `Simcoon` laws.** The default is now `tangent_mode="auto"`
+  and Newton iteration counts change. Pass `tangent_mode=1` for the previous
+  default (continuum tangent), or `2` for the algorithmic one.
+- **Convergence of heat and mechanics problems.** With the default `Force`
+  criterion, a problem with displacement and temperature unknowns is now
+  checked field by field, so its iteration count can change, also without
+  thermo-mechanical coupling. `pb.set_nr_criterion("Force", err0=...)` keeps
+  a single norm with a fixed reference.
+- **Transient heat analyses.** The capacity of an uncoupled `HeatEquation` is
+  now lumped in the residual as in the matrix: temperatures change by the
+  difference between the lumped and the consistent capacity. Use
+  `HeatEquation(..., lumped_capacity=False)` for the consistent capacity.
+  Quadratic elements use the consistent capacity, with a `UserWarning`.
+- **`HeatEquation(nlgeom=True)`** was ignored and now selects the
+  reference-configuration form (conductivity transported by the deformation,
+  consistent capacity, nonsymmetric assembly). Remove the argument to keep
+  the heat equation of the undeformed body.
+- **Dynamics in the updated Lagrangian formulation.** Inertia integrates the
+  reference mass: results with a volume change differ from 1.2 and now match
+  the total Lagrangian ones. An uncoupled heat equation sharing an assembly
+  with UL mechanics likewise uses the reference capacity.
+- **`StressEquilibriumMixed` and `PoroMechanics` in finite strain.** Results
+  change (the forces were too low). `assembly.sv["Stress"]` is now the Cauchy
+  stress and `Pressure` the Kirchhoff pressure `-K ln(J)`.
+- **`tri3r` as an assembly element** takes one Gauss point instead of three:
+  the results are identical, the Gauss-point arrays are three times smaller.
+- **Poromechanics with a varying time step.** Increments that were accepted
+  on their prediction now use the tangent of their own time step: pore
+  pressures can differ from 1.2. Runs with a constant time step are not
+  affected.
+- **Plotting** requires PyVista 0.47 or newer.
 
 ## [1.2.0] - 2026-11-20
 
