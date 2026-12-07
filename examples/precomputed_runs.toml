@@ -74,7 +74,7 @@ run = {}
 [[example]]
 path = "plasticity/plastic_bending_2d.py"
 media = "plasticity/plastic_bending_2d.gif"
-movie = {result = "results/bendingPlastic.fdz", field = "Stress", component = "vm", data_type = "Node", azimuth = 0, elevation = 0}
+movie = {result = "results/bendingPlastic.fdz", field = "Stress", component = "vm", data_type = "Node", azimuth = 0, elevation = 0, framerate = 5}
 run = {}
 
 [[example]]
@@ -84,13 +84,13 @@ run = {}
 [[example]]
 path = "plasticity/plastic_bending_3d.py"
 media = "plasticity/plastic_bending_3d.gif"
-movie = {result = "results/bendingPlastic3D.fdz", field = "Stress", component = "vm", data_type = "Node"}
+movie = {result = "results/bendingPlastic3D.fdz", field = "Stress", component = "vm", data_type = "Node", framerate = 5}
 run = {}
 
 [[example]]
 path = "plasticity/shear_test.py"
 media = "plasticity/shear_test.gif"
-movie = {result = "results/sheartest_ref", field = "Stress", component = "vm", data_type = "Node"}
+movie = {result = "results/sheartest_ref", field = "Stress", component = "vm", data_type = "Node", framerate = 5}
 run = {}
 
 [[example]]
@@ -102,7 +102,7 @@ run = {}
 [[example]]
 path = "plasticity/heterogeneous_struct_nl.py"
 media = "plasticity/heterogeneous_struct_nl.gif"
-movie = {result = "results/heterogeneous_struct_nl", field = "Stress", component = "vm", data_type = "Node", azimuth = 0, elevation = 0}
+movie = {result = "results/heterogeneous_struct_nl", field = "Stress", component = "vm", data_type = "Node", azimuth = 0, elevation = 0, framerate = 3}
 run = {}
 
 [[example]]
@@ -129,7 +129,7 @@ run = {}
 [[example]]
 path = "homogenization/fe2_plate_with_hole.py"
 media = "homogenization/fe2_plate_with_hole.gif"
-movie = {result = "results/FE2", field = "Stress", component = "vm", data_type = "Node", azimuth = 0, elevation = 0}
+movie = {result = "results/FE2", field = "Stress", component = "vm", data_type = "Node", azimuth = 0, elevation = 0, framerate = 3}
 run = {}
 
 [[example]]
