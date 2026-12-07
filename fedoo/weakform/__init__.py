@@ -1,5 +1,4 @@
-"""WeakForm module.
-
+"""
 =============================================
 Weak Formulation (:mod:`fedoo.weakform`)
 =============================================
@@ -68,6 +67,70 @@ Examples by weak form:
   :ref:`sphx_glr_examples_thermal_thermomechanical_weak_coupling_3d.py`.
 * :py:class:`PoroMechanics` and :py:class:`PoroMechanicsSimple`:
   :ref:`sphx_glr_examples_poromechanics_terzaghi_1d.py`.
+
+Default quadrature by weak form
+===============================
+
+Most weak forms use the mesh element's standard rule. The table summarizes
+the exceptions and the defaults for time-dependent terms. For the standard
+rules and all available integration-point counts, see :ref:`element-quadrature`.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 40 35
+
+   * - Weak form
+     - Default integration-point count
+     - Interpolation choice
+   * - :py:class:`StressEquilibrium`
+     - Standard rule of the mesh element. Reduced integration on triangles
+       and tetrahedra is selected with the elements ``tri3r``, ``tri6r``,
+       ``tet4r`` and ``tet10r`` (``elm_type`` in ``Assembly.create``).
+     - Uses the mesh interpolation for standard displacement equilibrium.
+       The ``incompressibility`` option selects the mean-dilatation or
+       center-interpolation variant when available.
+   * - :py:class:`StressEquilibriumRI`
+     - One Gauss point each for stiffness and hourglass stabilization on
+       ``quad4`` and ``hex8``.
+     - Uses the standard displacement interpolation for stiffness and
+       selects a separate hourglass element for stabilization.
+   * - :py:class:`Inertia` and :py:class:`RotaryInertia`
+     - Standard rule of the mesh element, for example 7 on ``tri6``
+       and 15 on ``tet10``, even with a reduced stiffness rule.
+     - Solid translational inertia normally uses the mesh element.
+       Combined elements such as beams and shells retain their structural
+       interpolation.
+   * - :py:class:`HeatEquation` and :py:class:`HeatCapacity`
+     - Both default to the standard element rule. With Backward Euler,
+       capacity can use its own rule when conduction is overridden.
+     - Both use the mesh interpolation by default. An uncoupled
+       ``HeatEquation`` requests lumped capacity on linear elements.
+   * - :py:class:`BeamEquilibrium`
+     - Four Gauss points.
+     - Selects ``beam`` on a ``lin2`` mesh. Select ``bernoullibeam`` or
+       ``beamfcq`` explicitly to use an alternative beam interpolation.
+   * - :py:class:`PlateEquilibrium` and :py:class:`PlateEquilibriumFI`
+     - 3 on ``tri3``, 4 on ``quad4``, 7 on ``tri6``, and 9 on
+       ``quad8`` and ``quad9``.
+     - ``PlateEquilibrium`` selects MITC interpolation on ``tri3`` and
+       ``quad4``. Both forms select standard plate/shell interpolation
+       on the higher-order meshes. ``PlateEquilibriumFI`` also selects
+       standard interpolation on ``tri3`` and ``quad4``.
+   * - :py:class:`StressEquilibriumMixed`, :py:class:`PoroMechanics`,
+       and :py:class:`PoroMechanicsSimple`
+     - Standard element rules, including for the pressure terms.
+     - A ``CombinedElement`` can assign a different interpolation to pressure
+       when using mixed-order fields.
+   * - :py:class:`SpringEquilibrium` and :py:class:`InterfaceForce`
+     - One evaluation for ``spring``, two for ``lin2interface``, and
+       four for ``quad4interface``.
+     - ``SpringEquilibrium`` selects ``spring`` on a ``lin2`` mesh.
+       ``InterfaceForce`` uses the selected interface element.
+
+Set ``n_elm_gp`` in ``Assembly.create`` or in the spatial weak form's
+``assembly_options`` to override its quadrature. Set ``n_elm_gp`` in the
+storage weak form's own ``assembly_options`` to override mass or heat
+capacity independently.
 """
 
 from .beam import BeamEquilibrium

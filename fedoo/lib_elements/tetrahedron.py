@@ -208,6 +208,17 @@ class Tet10(ElementTetrahedron):
         ]
 
 
+class Tet4r(Tet4):
+    name = "tet4r"
+    default_n_gp = 1
+    n_nodes = 4
+
+    # Same linear interpolation as Tet4 with the 1-point rule, exact for the
+    # constant strain of a straight-sided element.
+    def __init__(self, n_elm_gp=1, **kargs):
+        Tet4.__init__(self, n_elm_gp, **kargs)
+
+
 class Tet10r(Tet10):
     name = "tet10r"
     default_n_gp = 4

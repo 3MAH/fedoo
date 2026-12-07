@@ -32,6 +32,11 @@ class StressEquilibrium(WeakFormBase):
       * The consistent geometric stiffness is enabled automatically for
         finite-strain tangent conversion. Set ``geometric_stiffness``
         explicitly to override that default.
+      * The stiffness uses the standard rule of the mesh element. For
+        reduced integration on triangles and tetrahedra, select the element
+        ``tri3r``, ``tri6r``, ``tet4r`` or ``tet10r`` with ``elm_type`` in
+        ``Assembly.create``, or set ``n_elm_gp``. Inertia has its own
+        quadrature settings.
 
     Parameters
     ----------
