@@ -68,7 +68,7 @@ run = {}
 [[example]]
 path = "contact/ipc_gyroid_compression_plastic.py"
 media = "contact/ipc_gyroid_compression_plastic.gif"
-movie = {result = "results/gyroid_ipc_plastic", field = "Stress", component = "vm", data_type = "Node", framerate = 10}
+movie = {result = "results/gyroid_ipc_plastic", field = "Stress", component = "vm", data_type = "Node", framerate = 5}
 run = {}
 
 [[example]]
@@ -102,7 +102,7 @@ run = {}
 [[example]]
 path = "plasticity/heterogeneous_struct_nl.py"
 media = "plasticity/heterogeneous_struct_nl.gif"
-movie = {result = "results/heterogeneous_struct_nl", field = "Stress", component = "vm", data_type = "Node", azimuth = 0, elevation = 0, framerate = 3}
+movie = {result = "results/heterogeneous_struct_nl", field = "Stress", component = "vm", data_type = "Node", azimuth = 0, elevation = 0, framerate = 2.5}
 run = {}
 
 [[example]]
