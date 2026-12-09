@@ -62,7 +62,7 @@ class _MatrixStorageAssembly(AssemblyBase):
             self._time_integrator.update(self, pb)
             self._time_integrator.integrate(self, pb, compute)
 
-    def set_start(self, pb):
+    def set_start(self, pb, *, compute="all"):
         self.set_start_calls += 1
         if self._time_integrator is not None:
             self._time_integrator.set_start(self, pb)

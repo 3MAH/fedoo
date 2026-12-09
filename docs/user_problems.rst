@@ -263,20 +263,37 @@ Fedoo calls the UMAT once during initialization with:
 * the assembly's initial state-variable values, or zeros when none were
   supplied;
 * identity ``DR``;
-* identity ``F0`` and ``F1`` for finite strain, or empty deformation-gradient
-  arrays for small strain.
+* the assembly's initial deformation gradient as both ``F0`` and ``F1`` in
+  finite strain, normally identity, or empty arrays in small strain.
 
-The ``dtime == 0`` call is not a physical material increment. It must return
-the initial elastic tangent without advancing irreversible state, accumulating
-work, or evaluating expressions that divide by ``dtime``. This tangent is
-stored as ``ElasticMatrix`` when ``use_elastic_tangent=True`` and is restored
-at the beginning of each increment for the elastic predictor.
+The initialization call must return the initial elastic tangent without
+advancing irreversible state, accumulating work, or evaluating expressions
+that divide by ``dtime``.
 
 Use ``start`` to distinguish initialization from integration. All subsequent
 calls pass ``start=False``, including Newton corrections of the first
 increment at ``time == 0``. Return the material's initialized state in
 ``statev_new``; Fedoo stores it, with components set through
 ``set_initial_statev()`` taking precedence.
+
+.. _user-problems-umat-safe-tangent:
+
+Safe elastic tangent
+^^^^^^^^^^^^^^^^^^^^
+
+With ``use_elastic_tangent=True``, a generic ``MechanicalUMAT`` uses the
+initial elastic tangent as its safe stiffness. In finite strain it stores
+the reference tangent and expresses it in the weak form's tangent measure
+when needed. ``NonLinear`` can request this safe tangent on demand for
+elastic prediction or adaptive stiffness.
+
+If the elastic response varies with deformation, temperature, or material
+history, override ``get_elastic_tangent(assembly, pb)`` to evaluate it at the
+committed state without changing the state variables. Return the tangent in
+global axes and in the measure the weak form assembles. For the standard
+finite-strain conversion, this is ``dS/dE`` in TL and the spatial Lie tangent
+in UL. The Simcoon adapter provides an example of a committed-state query
+using elastic tangent mode on a private copy of the material state.
 
 Initial state variables
 ^^^^^^^^^^^^^^^^^^^^^^^
@@ -385,8 +402,8 @@ The constructor also accepts:
    empty in small strain.
 
 ``use_elastic_tangent``
-   Control whether the initialization tangent is restored at the beginning of
-   each increment.
+   Enable the material's :ref:`safe elastic tangent <user-problems-umat-safe-tangent>`
+   for elastic prediction and adaptive stiffness.
 
 ``tangent_mode``
    Select the tangent requested from the callback.

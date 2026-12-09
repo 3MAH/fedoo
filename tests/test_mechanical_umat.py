@@ -2,6 +2,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from simcoon import Rotation
 
 import fedoo as fd
 from fedoo.core.mechanical3d import MechanicalUMAT
@@ -18,6 +19,154 @@ def _assembly(n_points=1, nlgeom=False):
         sv={},
         sv_component={},
     )
+
+
+@pytest.mark.parametrize(
+    ("initial_stretch", "use_elastic_tangent"), [(1.0, True), (1.1, True), (1.1, False)]
+)
+def test_ul_safe_umat_tangent_uses_the_committed_configuration(
+    initial_stretch, use_elastic_tangent, monkeypatch
+):
+    calls = []
+    reference = np.diag([20.0, 30.0, 40.0, 5.0, 6.0, 7.0])
+
+    def umat(*args, start, **kwargs):
+        calls.append(start)
+        return args[4], args[7], args[10], reference.copy()
+
+    fd.ModelingSpace("2Dplane")
+    mesh = fd.mesh.rectangle_mesh(3, 2, elm_type="quad4")
+    material = MechanicalUMAT(
+        umat, is_isotropic=True, use_elastic_tangent=use_elastic_tangent
+    )
+    weakform = fd.weakform.StressEquilibrium(material, nlgeom="UL")
+    assembly = fd.Assembly.create(weakform, mesh)
+    problem = fd.problem.NonLinear(assembly)
+    stretch = 1.4
+    F0 = np.diag([initial_stretch, 1.0, 1.0])
+    assembly.sv["F"] = np.repeat(F0[:, :, None], assembly.n_gauss_points, axis=2)
+    problem.set_dof("DispX", (stretch - 1) * mesh.nodes[:, 0])
+    problem.initialize()
+    np.testing.assert_allclose(
+        assembly.sv["TangentMatrix"][0, 0], reference[0, 0] / initial_stretch
+    )
+    assert "ElasticMatrix" not in assembly.sv
+    if not use_elastic_tangent:
+        assert "_ReferenceElasticMatrix" not in assembly.sv
+        return
+    cached_reference = assembly.sv["_ReferenceElasticMatrix"]
+    if initial_stretch == 1:
+        assert cached_reference is assembly.sv["TangentMatrix"]
+    problem.update()
+
+    newton_tangent = assembly.sv["TangentMatrix"]
+    problem.set_start()
+    assert assembly.sv["TangentMatrix"] is newton_tangent
+    assert assembly.sv_start["TangentMatrix"] is newton_tangent
+
+    current = assembly.current
+    newton_matrix = current.get_global_matrix()
+    assemble = current.assemble_global_mat
+    expected = stretch**3 / initial_stretch**4 * reference[0, 0]
+
+    def check_safe_tangent(compute):
+        assert compute == "matrix"
+        # Pull back the initial Kirchhoff tangent, then push it forward to Cauchy.
+        np.testing.assert_allclose(current.sv["TangentMatrix"][0, 0], expected)
+        assemble(compute)
+
+    monkeypatch.setattr(current, "assemble_global_mat", check_safe_tangent)
+    safe_matrix = problem._elastic_reference_matrix()
+
+    assert current.sv["TangentMatrix"] is newton_tangent
+    assert current.get_global_matrix() is newton_matrix
+    assert (safe_matrix - newton_matrix).nnz
+    assert calls == [True, False]
+    np.testing.assert_allclose(
+        assembly.current.mesh.nodes[:, 0], stretch * mesh.nodes[:, 0]
+    )
+    assert assembly.sv["_ReferenceElasticMatrix"] is cached_reference
+
+    def check_forced_prediction(keep_tangent):
+        assert keep_tangent
+        np.testing.assert_allclose(problem.get_A().toarray(), safe_matrix.toarray())
+        assert current.get_global_matrix() is newton_matrix
+
+    monkeypatch.setattr(problem, "elastic_prediction", check_forced_prediction)
+    problem.force_elastic_matrix_next_iter()
+    problem.solve_time_increment(max_subiter=1)
+
+    def fail_after_assembly(compute):
+        check_safe_tangent(compute)
+        raise RuntimeError("assembly failed")
+
+    monkeypatch.setattr(current, "assemble_global_mat", fail_after_assembly)
+    with pytest.raises(RuntimeError, match="assembly failed"):
+        problem._elastic_reference_matrix()
+    assert current.sv["TangentMatrix"] is newton_tangent
+    assert current.get_global_matrix() is newton_matrix
+
+
+@pytest.mark.parametrize("nlgeom", ["TL", "UL"])
+def test_hyperelastic_safe_tangent_is_evaluated_at_the_committed_deformation(nlgeom):
+    fd.ModelingSpace("2Dplane")
+    mesh = fd.mesh.rectangle_mesh(3, 2, elm_type="quad4")
+    material = fd.constitutivelaw.Simcoon("NEOHC", [100.0, 500.0])
+    assembly = fd.Assembly.create(fd.weakform.StressEquilibrium(material), mesh)
+    problem = fd.problem.NonLinear(assembly, nlgeom=nlgeom)
+    problem.set_dof("DispX", 0.35 * mesh.nodes[:, 0])
+    problem.initialize()
+    problem.update()
+    problem.set_start()
+
+    state = assembly.sv.copy()
+    original_values = {key: state[key].copy() for key in ("Statev", "Wm", "F")}
+    current = assembly.current
+    matrix = current.get_global_matrix()
+    safe_tangent = material.get_elastic_tangent(assembly, problem)
+    safe = problem._elastic_reference_matrix()
+
+    np.testing.assert_allclose(
+        safe_tangent, state["TangentMatrix"], rtol=1e-10, atol=1e-10
+    )
+    assert not np.allclose(
+        safe_tangent, MechanicalUMAT.get_elastic_tangent(material, assembly, problem)
+    )
+    np.testing.assert_allclose(safe.toarray(), matrix.toarray(), rtol=1e-10, atol=1e-10)
+    assert current.get_global_matrix() is matrix
+    assert assembly.sv["TangentMatrix"] is state["TangentMatrix"]
+    for key, values in original_values.items():
+        np.testing.assert_array_equal(assembly.sv[key], values)
+
+
+def test_ul_safe_tangent_follows_an_orthotropic_material_frame():
+    fd.ModelingSpace("3D")
+    mesh = fd.mesh.box_mesh(nx=2, ny=2, nz=2, elm_type="hex8")
+    props = [150000, 10000, 10000, 0.3, 0.3, 0.45, 5000, 5000, 3500, 0, 0, 0]
+    material = fd.constitutivelaw.Simcoon("ELORT", props)
+    material.local_frame = Rotation.from_euler(
+        "xyz", [0, 20, 10], degrees=True
+    ).as_matrix()
+    weakform = fd.weakform.StressEquilibrium(material, nlgeom="UL")
+    assembly = fd.Assembly.create(weakform, mesh)
+    problem = fd.problem.NonLinear(assembly)
+    spin = Rotation.from_euler("xyz", [0, 0, 35], degrees=True)
+    displacement = mesh.nodes @ (spin.as_matrix() - np.eye(3)).T
+    for axis, values in zip("XYZ", displacement.T):
+        problem.set_dof("Disp" + axis, values)
+    problem.initialize()
+    initial_tangent = material.get_elastic_tangent(assembly, problem)[:, :, 0]
+    problem.update()
+    problem.set_start()
+
+    committed_frame = assembly.sv["_MaterialFrame"].copy()
+    tangent = material.get_elastic_tangent(assembly, problem)
+
+    assert not np.allclose(tangent[:, :, 0], initial_tangent)
+    np.testing.assert_allclose(
+        tangent[:, :, 0], spin.apply_stiffness(initial_tangent), atol=1e-8
+    )
+    np.testing.assert_array_equal(assembly.sv["_MaterialFrame"], committed_frame)
 
 
 def test_generic_mechanical_umat_callback_and_metadata():

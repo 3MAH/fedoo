@@ -39,12 +39,5 @@ def test_fallback_matrix_comes_from_the_current_assembly():
     assert abs(fallback - assembly.get_global_matrix()).max() > 0
 
 
-def test_fallback_matrix_can_skip_the_assembly_pass():
-    problem, assembly = _stretched_ul_problem()
-    problem.assembly.current.assemble_global_mat("matrix")
-    expected = assembly.current.get_global_matrix()
-    assert problem._elastic_reference_matrix(assemble=False) is expected
-
-
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

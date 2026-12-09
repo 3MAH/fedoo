@@ -1404,7 +1404,7 @@ class IPCContact(AssemblyBase):
         self.sv["max_kappa"] = self._max_kappa
         self.sv["prev_min_distance"] = self._prev_min_distance
 
-    def set_start(self, pb):
+    def set_start(self, pb, *, compute="all"):
         """Begin a new time increment.
 
         Kappa management follows the reference IPC algorithm:

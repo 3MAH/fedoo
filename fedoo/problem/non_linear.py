@@ -1,7 +1,7 @@
 from __future__ import annotations
+from contextlib import ExitStack
 import numpy as np
 from fedoo.core.assembly import Assembly
-from fedoo.core.assembly_sum import AssemblySum
 from fedoo.core.problem import Problem
 from fedoo.core.time_evolution import normalize_time_evolution
 from fedoo.problem.line_search import line_search, _line_search_manager
@@ -15,6 +15,8 @@ _FIELDS_ROUNDOFF = 1e3 * np.finfo(float).eps
 
 
 class NonLinear(Problem):
+    _assemble_elastic_tangent_on_demand = True
+
     def __init__(self, assembly, nlgeom=False, name="MainProblem"):
         if isinstance(assembly, str):
             assembly = Assembly.get_all()[assembly]
@@ -66,6 +68,7 @@ class NonLinear(Problem):
         )
         self._t_fact_inc = None  # frozen t_fact for the current increment
         self._force_elastic_next_iter = False  # flag to force the use of elastic matrix
+        self._start_matrix_pending = False
 
         self.__assembly = assembly
         super().__init__(A, B, D, assembly.mesh, name, assembly.space)
@@ -178,9 +181,9 @@ class NonLinear(Problem):
     def _update_a(self):
         # dt not used for static problem
         self.set_A(self.__assembly.current.get_global_matrix())
+        self._start_matrix_pending = False
 
-    def _update_d(self, start=False):
-        # start not used for static problem
+    def _update_d(self):
         self.set_D(self.__assembly.current.get_global_vector())
 
     def _get_force_vector(self):
@@ -210,21 +213,16 @@ class NonLinear(Problem):
         compiled into its transient form.
         """
         evolution = normalize_time_evolution(evolution)
-        if self._time_integrators_compiled:
-            for assembly in self.__assembly.iter_leaf():
-                weakform = getattr(assembly, "weakform", None)
-                if weakform is not None and any(
-                    getattr(wf, "_fedoo_time_integrated", False)
-                    for wf in weakform.iter_leaf()
-                ):
-                    # Once compiled, the transient weakforms carry the previous
-                    # integrator's coefficients: replacing or removing an
-                    # integrator would silently be a no-op, so fail loudly.
-                    raise RuntimeError(
-                        "Cannot change time integrators after the assembly has been "
-                        "compiled for transient analysis. Create a new problem or "
-                        "change the assembly before modifying the integrators."
-                    )
+        if self._time_integrators_compiled and any(
+            getattr(wf, "_fedoo_time_integrated", False)
+            for wf in self.__assembly.iter_leaf_weakforms()
+        ):
+            # Compiled weak forms carry the previous integrator's coefficients.
+            raise RuntimeError(
+                "Cannot change time integrators after the assembly has been "
+                "compiled for transient analysis. Create a new problem or "
+                "change the assembly before modifying the integrators."
+            )
         if integrator is None:
             self.time_integrators.pop(evolution, None)
             self._time_integrators_compiled = False
@@ -243,22 +241,6 @@ class NonLinear(Problem):
         self._time_integrators_compiled = False
         return integrator
 
-    def _has_time_integrated_weakform(self, assembly):
-        if getattr(assembly, "_fedoo_time_integrated", False):
-            return True
-        if isinstance(assembly, AssemblySum):
-            return any(
-                self._has_time_integrated_weakform(child)
-                for child in assembly.list_assembly
-            )
-        weakform = getattr(assembly, "weakform", None)
-        if getattr(weakform, "_fedoo_time_integrated", False):
-            return True
-        return any(
-            getattr(wf, "_fedoo_time_integrated", False)
-            for wf in getattr(weakform, "list_weakform", [])
-        )
-
     def _compile_time_integrators(self):
         if self._time_integrators_compiled:
             return
@@ -267,80 +249,46 @@ class NonLinear(Problem):
         self._time_integrators_compiled = True
         self._warn_ignored_storage()
 
-    def _iter_leaf_weakforms(self, assembly):
-        if isinstance(assembly, AssemblySum):
-            for child in assembly.list_assembly:
-                yield from self._iter_leaf_weakforms(child)
-            return
-        weakform = getattr(assembly, "weakform", None)
-        if weakform is None:
-            return
-        for wf in getattr(weakform, "list_weakform", [weakform]):
-            yield wf
-
-    def _iter_assembly_time_providers(self, assembly):
-        if isinstance(assembly, AssemblySum):
-            for child in assembly.list_assembly:
-                yield from self._iter_assembly_time_providers(child)
-            return
-        if getattr(assembly, "weakform", None) is None and (
-            getattr(assembly, "storage", None) is not None
-            or getattr(assembly, "dissipation", None) is not None
-        ):
-            yield assembly
-
     def _warn_ignored_storage(self):
-        """Warn when declared storage/dissipation terms are silently ignored.
-
-        Weakforms and assembly-level providers may declare transient metadata;
-        without a matching problem-level integrator the analysis is steady/static
-        and these terms are dropped.
-        This is legitimate for a deliberately steady analysis, but silent for
-        a user migrating from the former transient-by-default weakforms, so a
-        warning is emitted once at compile time.
-        """
+        """Warn at compile time about transient terms without an integrator."""
         for assembly in self.__assembly.iter_leaf():
             weakform = getattr(assembly, "weakform", None)
             if weakform is None:
-                continue
-            for wf in weakform.iter_leaf():
-                if getattr(wf, "_fedoo_time_integrated", False):
+                providers = (assembly,)
+                provider_type = "Assembly provider"
+                guidance = "Attach a matching integrator with pb.set_time_integrator."
+            else:
+                providers = weakform.iter_leaf()
+                provider_type = "Weakform"
+                guidance = (
+                    "For a transient analysis, attach an integrator, e.g. "
+                    "pb.set_time_integrator(fd.time.FIRST_ORDER, "
+                    "fd.time.BackwardEuler()) or pb.set_time_integrator("
+                    "fd.time.SECOND_ORDER, fd.time.Newmark())."
+                )
+
+            for provider in providers:
+                if weakform is not None and getattr(
+                    provider, "_fedoo_time_integrated", False
+                ):
                     continue
-                evolution = getattr(wf, "time_evolution", None)
+                evolution = getattr(provider, "time_evolution", None)
                 if evolution is None or evolution in self.time_integrators:
                     continue
                 if (
-                    getattr(wf, "storage", None) is not None
-                    or getattr(wf, "dissipation", None) is not None
+                    getattr(provider, "storage", None) is None
+                    and getattr(provider, "dissipation", None) is None
                 ):
-                    warnings.warn(
-                        f"Weakform '{wf.name}' declares storage or dissipation "
-                        f"terms for the '{evolution.kind}' time evolution, but no "
-                        "matching time integrator is attached to the problem: "
-                        "these terms are ignored and the analysis is treated as "
-                        "steady/static. For a transient analysis, attach an "
-                        "integrator, e.g. pb.set_time_integrator("
-                        "fd.time.FIRST_ORDER, fd.time.BackwardEuler()) or "
-                        "pb.set_time_integrator(fd.time.SECOND_ORDER, "
-                        "fd.time.Newmark()).",
-                        UserWarning,
-                        stacklevel=3,
-                    )
-
-        for assembly in self._iter_assembly_time_providers(self.__assembly):
-            evolution = getattr(assembly, "time_evolution", None)
-            if evolution is None or evolution in self.time_integrators:
-                continue
-            warnings.warn(
-                f"Assembly provider '{assembly.name}' declares storage or "
-                f"dissipation terms for the '{evolution.kind}' time evolution, "
-                "but no matching time integrator is attached to the problem: "
-                "these terms are ignored and the analysis is treated as "
-                "steady/static. Attach a matching integrator with "
-                "pb.set_time_integrator.",
-                UserWarning,
-                stacklevel=3,
-            )
+                    continue
+                warnings.warn(
+                    f"{provider_type} '{provider.name}' declares storage or "
+                    f"dissipation terms for the '{evolution.kind}' time evolution, "
+                    "but no matching time integrator is attached to the problem: "
+                    "these terms are ignored and the analysis is treated as "
+                    f"steady/static. {guidance}",
+                    UserWarning,
+                    stacklevel=3,
+                )
 
     def initialize(self):
         self._compile_time_integrators()
@@ -348,7 +296,8 @@ class NonLinear(Problem):
         self.set_A(0)
         self._initialized = True
 
-    def set_start(self, save_results=False, callback=None):
+    def set_start(self, save_results=False, callback=None, *, compute="all"):
+        """Commit the previous increment and prepare the next one's assembly."""
         # dt not used for static problem
         self._nr_min_subiter = 0  # reset SDI for new increment
         self._err0 = self.nr_parameters["err0"]  # initial error for NR error estimation
@@ -359,9 +308,12 @@ class NonLinear(Problem):
         if self._increment_solved:
             self._U += self._dU
             self._dU = 0
-            self.__assembly.set_start(self)
-            self._run_constraint_hook("set_start")
 
+        self.__assembly.set_start(self, compute=compute)
+        self._start_matrix_pending = compute == "vector"
+        self._run_constraint_hook("set_start")
+
+        if self._increment_solved:
             # Save results
             if save_results:
                 self.save_results(self.__compteurOutput)
@@ -370,9 +322,6 @@ class NonLinear(Problem):
             if callback is not None:
                 if self.exec_callback_at_each_iter or save_results:
                     callback(self)
-        else:
-            self.__assembly.set_start(self)
-            self._run_constraint_hook("set_start")
 
     def to_start(self):
         """Restore the state of the last converged increment.
@@ -391,6 +340,7 @@ class NonLinear(Problem):
         self._t_fact_inc = None
         self._err0 = self.nr_parameters["err0"]  # initial error for NR error estimation
         self.__assembly.to_start(self)
+        self._start_matrix_pending = False
         self._run_constraint_hook("to_start")
         self._update_d()
         # The tangent of the diverged iterate can be singular (e.g. geometric
@@ -1065,17 +1015,46 @@ class NonLinear(Problem):
             self.set_reuse_factorization(False)
         self._line_search_factor_context = None
 
-    def _elastic_reference_matrix(self, assemble=True):
-        """Return the "safe" fallback matrix of adaptive_stiffness.
+    def _elastic_reference_matrix(self):
+        """Return the safe matrix for elastic prediction or adaptive stiffness.
 
-        Read from the CURRENT assembly: under ``nlgeom="UL"`` the reference
-        one holds the matrix of the undeformed configuration (and, for an
-        assembly sum, a state without the contact block), which would stay
-        frozen for the whole run.
+        Assemble on the current assembly, which uses the deformed mesh in UL
+        and includes the active blocks of an assembly sum. After a temporary
+        safe-tangent substitution, restore the original tangents and matrices.
         """
-        if assemble:
-            self.assembly.current.assemble_global_mat("matrix")
-        return self.assembly.current.get_global_matrix()
+        current = self.assembly.current
+        with ExitStack() as restore:
+            using_safe_tangents = False
+            for leaf in self.assembly.iter_leaf():
+                for term in leaf.iter_leaf_weakforms():
+                    law = getattr(term, "constitutivelaw", None)
+                    uses_safe_tangent = getattr(
+                        law, "_uses_on_demand_elastic_tangent", None
+                    )
+                    if uses_safe_tangent is None or not uses_safe_tangent(leaf, self):
+                        continue
+                    tangent = law.get_elastic_tangent(leaf, self)
+                    state = leaf.current.sv
+                    restore.callback(
+                        state.__setitem__, "TangentMatrix", state["TangentMatrix"]
+                    )
+                    state["TangentMatrix"] = tangent
+                    using_safe_tangents = True
+                    break
+
+            if using_safe_tangents:
+                # Assembly sums replace the matrices of their children as well.
+                assemblies = [current]
+                for assembly in assemblies:
+                    restore.callback(
+                        setattr, assembly, "global_matrix", assembly.global_matrix
+                    )
+                    assemblies.extend(getattr(assembly, "list_assembly", ()))
+
+            current.assemble_global_mat("matrix")
+            if not using_safe_tangents:
+                self._start_matrix_pending = False
+            return current.get_global_matrix()
 
     def _xbc_is_applied(self):
         """True when no Dirichlet increment remains to be applied.
@@ -1090,13 +1069,6 @@ class NonLinear(Problem):
             return xbc == 0
         return not np.any(xbc)
 
-    def _tangent_depends_on_dt(self):
-        """True if a weak form of the assembly has a dt-dependent tangent."""
-        return any(
-            getattr(wf, "tangent_depends_on_dt", False)
-            for wf in self._iter_leaf_weakforms(self.assembly)
-        )
-
     def _time_step_changed(self):
         """True if the time step differs from the one of the previous attempt.
 
@@ -1106,56 +1078,52 @@ class NonLinear(Problem):
         """
         return abs(self.dtime - self._dtime_prev) > 1e-9 * abs(self.dtime)
 
+    def _prediction_needs_new_matrix(self):
+        matrix = self.get_A()
+        if np.isscalar(matrix) and matrix == 0:
+            return True
+        dt_changed = self._time_step_changed()
+        if dt_changed and self.time_integrators:
+            return True
+        return any(
+            getattr(wf, "refresh_prediction_tangent", False)
+            or (dt_changed and getattr(wf, "tangent_depends_on_dt", False))
+            for wf in self.assembly.iter_leaf_weakforms()
+        )
+
+    def _uses_elastic_predictor(self):
+        return (
+            self.nr_parameters.get("force_elastic_stiffness", False)
+            or self.nr_parameters.get("elastic_initial_guess", False)
+            or self._force_elastic_next_iter
+        )
+
     def elastic_prediction(self, keep_tangent=False):
         """Solve the elastic prediction of a new increment.
 
         The prediction reuses the tangent matrix of the last iteration of the
-        previous increment. The matrix assembled at the beginning of the
-        increment is installed instead when no matrix is available yet, or
-        when the time step changed and the tangent depends on it: time
-        integrators attached to the problem, or a weak form declaring
-        ``tangent_depends_on_dt`` (poromechanics).
+        previous increment. A fresh matrix is installed when no solver matrix
+        is available, a weak form requests a refresh, or the time step changes
+        and the tangent depends on it.
 
         Parameters
         ----------
         keep_tangent : bool, default=False
-            If True, the tangent matrix is not modified. Used by the
-            adaptive-stiffness restart, which has just installed the "safe"
-            elastic matrix on purpose.
+            If True, use the matrix already installed for forced elastic
+            prediction or an adaptive-stiffness restart.
         """
         # update the boundary conditions with the time variation
         self._alpha = 1
         self.apply_boundary_conditions(self.t_fact, self.t_fact_old)
 
-        # For the elastic prediction, it is more efficient to reuse the tangent
-        # matrix from the last converged iteration of the previous time step.
-        # A new tangent matrix is computed only for the very first increment,
-        # where the matrix has its initial value of 0.
-        if keep_tangent:
-            pass
-        elif np.isscalar(self.get_A()) and self.get_A() == 0:
+        if not keep_tangent and self._prediction_needs_new_matrix():
+            if self._start_matrix_pending:
+                # The start of the increment prepared only the residual.
+                self.assembly.current.assemble_global_mat("matrix")
             self._update_a()
-        elif self._time_step_changed() and (
-            self.time_integrators or self._tangent_depends_on_dt()
-        ):
-            # A transient tangent carries the 1/(beta dt^2) inertia term, so
-            # the matrix of the previous increment is wrong by (dt_prev/dt)^2
-            # once the time step changed. set_start has just re-assembled at
-            # the new dt, so this only installs that matrix (after a rejected
-            # increment, to_start has already installed it). NB: gated on an
-            # actual integrator (the "compiled" flag is set even with none
-            # attached), or on a weak form declaring `tangent_depends_on_dt`.
-            # An increment accepted on its prediction never re-assembles the
-            # matrix: it would be solved for the old time step.
-            # Not covered: the legacy ImplicitDynamic weak form and the
-            # damping stabilization, which do not declare the flag, and
-            # rate-dependent constitutive laws, whose cached tangent was
-            # computed with the old time step whatever the matrix installed.
-            self._update_a()
+        self._start_matrix_pending = False
 
-        self._update_d(
-            start=True
-        )  # not modified in principle if dt is not modified, except the very first iteration. May be optimized by testing the change of dt
+        self._update_d()
         self.solve()
 
         self._boundary_is_0 = False
@@ -1248,14 +1216,10 @@ class NonLinear(Problem):
         force_elastic_stiffness = self.nr_parameters.get(
             "force_elastic_stiffness", False
         )
-        if force_elastic_stiffness:
-            adaptive_stiffness = False
-            elastic_initial_guess = True
-        else:
-            adaptive_stiffness = self.nr_parameters.get("adaptive_stiffness", False)
-            elastic_initial_guess = self.nr_parameters.get(
-                "elastic_initial_guess", False
-            )
+        adaptive_stiffness = not force_elastic_stiffness and self.nr_parameters.get(
+            "adaptive_stiffness", False
+        )
+        use_elastic_predictor = self._uses_elastic_predictor()
 
         automatic_tangent = self._set_automatic_consistent_tangent(False) > 0
         consistent_tangent_active = False
@@ -1272,7 +1236,7 @@ class NonLinear(Problem):
         )
         first_error = None
         refresh_material_tangent = False
-        if self._automatic_consistent_tangent_changed:
+        if self._automatic_consistent_tangent_changed and not use_elastic_predictor:
             # The preceding attempt may have left a consistent matrix installed.
             self.assembly.current.assemble_global_mat("matrix")
             self._update_a()
@@ -1282,30 +1246,22 @@ class NonLinear(Problem):
         self._t_fact_inc = self.t_fact
         if self.nr_parameters.get("ls_mode") == "natural":
             self._enable_factorization_reuse()  # before the first solve
-        if elastic_initial_guess or self._force_elastic_next_iter:
-            # udpate assembly to the initial siffness given by the constitutive law
-            self.assembly.current.assemble_global_mat("matrix")
-            # ... and hand it to the elastic prediction, which otherwise
-            # keeps the tangent of the previous iteration (A != 0)
-            self._update_a()
-            if self._force_elastic_next_iter:
-                self._force_elastic_next_iter = (
-                    False  # next iteration will be recomputed.
-                )
-
         try:
-            self.elastic_prediction()
+            if use_elastic_predictor or adaptive_stiffness:
+                KE = self._elastic_reference_matrix()
+            if use_elastic_predictor:
+                self.set_A(KE)
+                self._force_elastic_next_iter = False
+                self.elastic_prediction(keep_tangent=True)
+            else:
+                self.elastic_prediction()
         except InvalidKinematicStateError:
             # No kinematically valid line-search trial exists, even for its
             # smallest step: use the normal failed-increment/time-step-cut path.
             self._t_fact_inc = None
             return 0, subiter, error
 
-        if adaptive_stiffness or force_elastic_stiffness:
-            # we take the assembled matrix computed after set_start and before
-            # update. This should be the elastic or "safe" stiffness.
-            # If not, adaptive_stiffness algorithm will not work as expected.
-            KE = self._elastic_reference_matrix(assemble=not elastic_initial_guess)
+        if adaptive_stiffness:
             xi = 0.0
             xi_increased_this_step = False
 
@@ -1705,7 +1661,14 @@ class NonLinear(Problem):
                 self.to_start()
                 restart = False
             else:
-                self.set_start(save_results, callback)
+                # Combine both passes when the ordinary predictor needs a matrix.
+                compute = "vector"
+                if (
+                    not self._uses_elastic_predictor()
+                    and self._prediction_needs_new_matrix()
+                ):
+                    compute = "all"
+                self.set_start(save_results, callback, compute=compute)
 
             # self.solve_time_increment = Newton Raphson loop
             convergence, nb_nr_iter, error = self.solve_time_increment(
@@ -1794,7 +1757,7 @@ class NonLinear(Problem):
         # the last increment is finalized with its own dt (the loop-top value
         # is that of the previous one, or of a failed attempt)
         self._dtime_prev = self.dtime
-        self.set_start(True, callback)
+        self.set_start(True, callback, compute="vector")
 
     def _increment_ratio(self, max_increment):
         """Largest change over the increment divided by its limit, and its name.

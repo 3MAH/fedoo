@@ -82,6 +82,10 @@ class WeakFormBase:
     #: holds the term, not by a sum of weak forms.
     tangent_depends_on_dt = False
 
+    #: True if the weak form needs the start-of-increment predictor matrix
+    #: even when the time step is unchanged.
+    refresh_prediction_tangent = False
+
     def __init__(self, name="", space=None):
         assert isinstance(name, str), "An name must be a string"
         self.__name = name
