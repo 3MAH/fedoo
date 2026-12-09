@@ -1758,6 +1758,9 @@ class NonLinear(Problem):
         # is that of the previous one, or of a failed attempt)
         self._dtime_prev = self.dtime
         self.set_start(True, callback, compute="vector")
+        # The solver keeps its last tangent for the next predictor. A caller
+        # reading the assembly should get a matrix from the committed state.
+        self.assembly.current.global_matrix = None
 
     def _increment_ratio(self, max_increment):
         """Largest change over the increment divided by its limit, and its name.
