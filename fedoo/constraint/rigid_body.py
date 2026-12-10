@@ -521,7 +521,7 @@ class RigidBodyAssembly(AssemblyBase):
 
         self.assemble_global_mat(compute)
 
-    def set_start(self, pb):
+    def set_start(self, pb, *, compute="all"):
         self._pb_ref = pb
         if self._time_integrator is not None:
             self._time_integrator.set_start(self, pb)

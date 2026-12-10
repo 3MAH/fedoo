@@ -247,7 +247,7 @@ class Pressure(Assembly):
         if nlgeom == "TL":
             raise NotImplementedError("TL not implemented for distributed loads")
 
-    def set_start(self, pb: ProblemBase, t_fact: float | None = None):
+    def set_start(self, pb: ProblemBase, t_fact: float | None = None, *, compute="all"):
         """Start a new time increment."""
         if t_fact is None:
             t_fact = pb.t_fact
@@ -426,7 +426,7 @@ class DistributedForce(Assembly):
         wf = DistributedLoad(self.force, nlgeom=self.nlgeom)
         Assembly.__init__(self, wf, mesh, name=name)
 
-    def set_start(self, pb: ProblemBase, t_fact: float | None = None):
+    def set_start(self, pb: ProblemBase, t_fact: float | None = None, *, compute="all"):
         """Start a new time increment."""
         if t_fact is None:
             t_fact = pb.t_fact

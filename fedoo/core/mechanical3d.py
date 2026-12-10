@@ -1,6 +1,8 @@
 """Not intended for public use, excepted to derive new mechanical constitutivelaw"""
 
 # baseclass
+from copy import copy, deepcopy
+
 import numpy as np
 from simcoon import Rotation
 from fedoo.core.base import ConstitutiveLaw
@@ -525,7 +527,8 @@ class MechanicalUMAT(Mechanical3D):
         Whether the returned tangent acts on the deformation gradient rather
         than logarithmic strain (used by hyperelastic materials).
     use_elastic_tangent : bool, default=True
-        Restore the initialization tangent at the start of every increment.
+        Provide a safe stiffness for elastic prediction. By default, use the
+        initialization tangent in the weak form's tangent measure.
     tangent_mode : int, default=1
         Tangent selector forwarded unchanged to the UMAT callback. Its meaning
         is up to the callback; :class:`fedoo.constitutivelaw.Simcoon` uses the
@@ -876,7 +879,6 @@ class MechanicalUMAT(Mechanical3D):
         ndi = self._get_ndi(assembly)
         if ndi < 3:
             self._check_reduced_state_frame(assembly, assembly.space.get_dimension())
-        wf = getattr(assembly, "weakform", None)
         corate = _constitutive_corate(assembly)
 
         _, statev_init, _, tangent_local = self._call_umat(
@@ -908,11 +910,26 @@ class MechanicalUMAT(Mechanical3D):
         )
         if ndi < 3:
             assembly.sv["TangentMatrix"] = self.get_tangent_matrix(assembly)
-        if self.use_elastic_lt:
-            assembly.sv["ElasticMatrix"] = assembly.sv["TangentMatrix"]
+        elastic = assembly.sv["TangentMatrix"]
+        weakform = getattr(assembly, "_finite_strain_tangent_weakform", None)
+        if weakform is not None:
+            # At F = I and zero stress, the box tangent is already in both
+            # the reference and spatial measures. Otherwise the first Newton
+            # assembly needs the spatial tangent, even without safe stiffness.
+            if not np.all(F == np.eye(3)[:, :, None]):
+                elastic = weakform._convert_constitutive_tangent(
+                    assembly, elastic, spatial=False, stress=zeros_6
+                )
+                assembly.sv["TangentMatrix"] = weakform._convert_constitutive_tangent(
+                    assembly, elastic, reference=True, stress=zeros_6
+                )
+            if self.use_elastic_lt:
+                assembly.sv["_ReferenceElasticMatrix"] = elastic
+        elif self.use_elastic_lt:
+            assembly.sv["ElasticMatrix"] = elastic
         self.is_initialized = True
 
-    def update(self, assembly, pb):
+    def update(self, assembly, pb, *, _tangent_mode=None):
         # The committed strain and stress live in the configuration at the start of the
         # increment. The law integrates in the end configuration, so both are transported
         # here, at every iteration, with the rotation of the increment being solved. A
@@ -1007,7 +1024,6 @@ class MechanicalUMAT(Mechanical3D):
                 else 0.0
             )
 
-        wf = getattr(assembly, "weakform", None)
         corate = _constitutive_corate(assembly)
         options, tangent_converted = self._umat_options(
             assembly, in_material_frame=trial_frame is not None, ndi=ndi
@@ -1026,7 +1042,11 @@ class MechanicalUMAT(Mechanical3D):
             assembly.sv_start["Wm"],
             self.get_temp_gp(assembly, pb),
             ndi=ndi,
-            tangent_mode=self._tangent_mode_for(assembly),
+            tangent_mode=(
+                self._tangent_mode_for(assembly)
+                if _tangent_mode is None
+                else _tangent_mode
+            ),
             start=False,
             corate=corate,
             **options,
@@ -1094,8 +1114,59 @@ class MechanicalUMAT(Mechanical3D):
         assembly.sv[key] = StrainTensorList(strain)
 
     def set_start(self, assembly, pb):
-        if self.use_elastic_lt:
-            assembly.sv["TangentMatrix"] = assembly.sv["ElasticMatrix"]
+        if self.use_elastic_lt and not self._uses_on_demand_elastic_tangent(
+            assembly, pb
+        ):
+            assembly.sv["TangentMatrix"] = self.get_elastic_tangent(assembly, pb)
+
+    def _uses_on_demand_elastic_tangent(self, assembly, pb):
+        return (
+            self.use_elastic_lt
+            and getattr(pb, "_assemble_elastic_tangent_on_demand", False)
+            and getattr(assembly, "_finite_strain_tangent_weakform", None) is not None
+            and "_ReferenceElasticMatrix" in assembly.sv
+        )
+
+    def get_elastic_tangent(self, assembly, pb):
+        """Return the safe elastic tangent in the weak form's stress measure.
+
+        The default uses the frozen reference elastic moduli.
+        A state-dependent law can override this method to evaluate its elastic
+        tangent at the committed state without changing the state variables.
+        """
+        state = assembly.sv
+        if "_ReferenceElasticMatrix" not in state:
+            return state["ElasticMatrix"]
+
+        elastic = state["_ReferenceElasticMatrix"]
+        weakform = getattr(assembly, "_finite_strain_tangent_weakform", None)
+        if weakform is None:
+            return state["ElasticMatrix"] if "ElasticMatrix" in state else elastic
+        return weakform._convert_constitutive_tangent(assembly, elastic, reference=True)
+
+    def _evaluate_elastic_tangent(self, assembly, pb, tangent_mode):
+        """Evaluate the UMAT at zero increment on a private committed state."""
+        trial = copy(assembly)
+        trial.sv_start = dict(assembly.sv)
+        for field in ("F", "Strain", "Stress", "Statev", "Wm", "Temp"):
+            if field in trial.sv_start:
+                trial.sv_start[field] = deepcopy(trial.sv_start[field])
+        trial.sv = dict(trial.sv_start)
+        trial.sv["DR"] = np.repeat(
+            np.eye(3)[:, :, None], assembly.n_gauss_points, axis=2
+        )
+        if "DStrain" in trial.sv:
+            trial.sv["DStrain"] = StrainTensorList(
+                np.zeros((6, assembly.n_gauss_points))
+            )
+        probe = copy(pb)
+        probe.dtime = 0.0
+        self.update(trial, probe, _tangent_mode=tangent_mode)
+        tangent = trial.sv["TangentMatrix"]
+        if trial._tangent_converted:
+            return tangent
+        weakform = assembly._finite_strain_tangent_weakform
+        return weakform._convert_constitutive_tangent(assembly, tangent)
 
     def _tangent_mode_for(self, assembly):
         """Tangent selector handed to the UMAT callback for ``assembly``.

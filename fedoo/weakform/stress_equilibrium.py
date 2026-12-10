@@ -4,6 +4,7 @@ import warnings
 
 from fedoo.core.weakform import WeakFormBase
 from fedoo.core.base import ConstitutiveLaw, InvalidKinematicStateError
+from fedoo.core.mechanical3d import _dense_tangent
 from fedoo.core.time_evolution import SECOND_ORDER
 from fedoo.lib_elements.element_base import _evaluate_monomials, _monomial_exponents
 from fedoo.lib_elements.element_list import get_element
@@ -662,66 +663,25 @@ class StressEquilibrium(WeakFormBase):
         ):
             return
 
-        if assembly._nlgeom in ("TL", "UL"):
-            # check if TangentMatrix has the consistent array shape
-            if not isinstance(assembly.sv["TangentMatrix"], np.ndarray):
-                Lt = np.empty(
-                    (6, 6, assembly.n_gauss_points),
-                    order="F",
-                )
-                for i in range(6):
-                    for j in range(6):
-                        Lt[i, j, :] = assembly.sv["TangentMatrix"][i][j]
-                assembly.sv["TangentMatrix"] = Lt
+        assembly.sv["TangentMatrix"] = self._convert_constitutive_tangent(
+            assembly, assembly.sv["TangentMatrix"]
+        )
 
-            elif (
-                len(assembly.sv["TangentMatrix"].shape) == 2
-                and len(assembly.sv["F"].shape) == 3
-            ):
-                # assembly.sv["TangentMatrix"] = assembly.sv["TangentMatrix"].reshape(6, 6, -1
-                #     ) * np.ones((1, 1, assembly.sv["F"].shape[2]))
-
-                assembly.sv["TangentMatrix"] = np.multiply(
-                    assembly.sv["TangentMatrix"].reshape(6, 6, -1),
-                    np.ones((1, 1, assembly.sv["F"].shape[2])),
-                    order="F",
-                )
-
-            # Solid constitutive laws return the "box" tangent
-            # d(tau_hat)/dD (Kirchhoff, corotational rate). Convert it to what
-            # this configuration integrates.
-            if assembly._nlgeom == "TL":
-                # material tangent dS/dE (DtauDe_2_DSDE)
-                assembly.sv["TangentMatrix"] = sim.Lt_convert(
-                    assembly.sv["TangentMatrix"],
-                    assembly.sv["F"],
-                    assembly.sv["Stress"].asarray(),
-                    self._convert_Lt_tag,
-                )
-
-            else:
-                # current config (UL), all corates: the box
-                # tangent d(tau_hat)/dD must be converted to the Lie
-                # (Truesdell) spatial tangent, which is the one consistent
-                # with the Cauchy-stress residual plus the standard
-                # initial-stress geometric term assembled here. Using the box
-                # (or box/J) directly leaves an O(sigma) inconsistency that
-                # destroys Newton convergence at large rotation (soft bending
-                # modes). _convert_Lt_tag holds the corate-specific
-                # box -> dS/dE first stage (see the corate setter).
-                stress = assembly.sv["Stress"].asarray()
-                dsde = sim.Lt_convert(
-                    assembly.sv["TangentMatrix"],
-                    assembly.sv["F"],
-                    stress,
-                    self._convert_Lt_tag,
-                )
-                assembly.sv["TangentMatrix"] = sim.Lt_convert(
-                    dsde,
-                    assembly.sv["F"],
-                    stress,
-                    "DSDE_2_Dsigma_LieDD",
-                )
+    def _convert_constitutive_tangent(
+        self, assembly, tangent, *, reference=False, spatial=True, stress=None
+    ):
+        """Convert a constitutive box or reference tangent for TL/UL assembly."""
+        F = assembly.sv["F"]
+        if stress is None:
+            stress = assembly.sv["Stress"].asarray()
+        tangent = _dense_tangent(tangent)
+        if F.ndim == 3:
+            tangent = np.broadcast_to(tangent.reshape(6, 6, -1), (6, 6, F.shape[2]))
+        if not reference:
+            tangent = sim.Lt_convert(tangent, F, stress, self._convert_Lt_tag)
+        if spatial and assembly._nlgeom == "UL":
+            tangent = sim.Lt_convert(tangent, F, stress, "DSDE_2_Dsigma_LieDD")
+        return tangent
 
     def to_start(self, assembly, pb):
         """Reset the current time increment."""
@@ -1016,6 +976,7 @@ class StressEquilibrium(WeakFormBase):
         # a sum this one was merged into.
         assembly._kinematic_form = "rate"
         assembly._corate = "log_r"
+        assembly._finite_strain_tangent_weakform = None
         if not nlgeom:
             return
         if nlgeom == "TL":
@@ -1045,6 +1006,8 @@ class StressEquilibrium(WeakFormBase):
         # tangent the configuration integrates, which a law may return directly
         # (sim.umat tangent_output): dS/dE in TL, the Lie tangent in UL
         self._tangent_output = "material" if nlgeom == "TL" else "spatial"
+        if self.convert_tangent:
+            assembly._finite_strain_tangent_weakform = self
 
 
 # elements used to avoid volumetric locking

@@ -71,6 +71,13 @@ class ArtificialDamping(WeakFormBase):
         wf += fd.weakform.ArtificialDamping(c_stab=0.05, energy_fraction=True)
     """
 
+    tangent_depends_on_dt = True
+
+    @property
+    def refresh_prediction_tangent(self):
+        """Adaptive damping can change its coefficient at every increment."""
+        return self.energy_fraction
+
     def __init__(
         self,
         c_stab=2e-4,

@@ -828,27 +828,14 @@ class Assembly(AssemblyBase):
             self.sv
         )  # initialization in case sv in modified by weakform.initialize
 
-    def set_start(self, pb):
-        """
-        Apply the modification to the constitutive equation required at each new time increment.
-        Generally used to increase non reversible internal variable
-        Assemble the new global matrix.
-        """
+    def set_start(self, pb, compute="all"):
+        """Commit the start state and assemble the requested matrix or vector."""
         self.weakform.set_start(self, pb)
         if self.weakform.constitutivelaw is not None:
-            self.weakform.constitutivelaw.set_start(
-                self, pb
-            )  # should update GetH() method to return elastic rigidity matrix for prediction
+            self.weakform.constitutivelaw.set_start(self, pb)
 
-        self.sv_start = dict(
-            self.sv
-        )  # create a new dict with alias inside (not deep copy)
-
-        self.current.assemble_global_mat("all")
-        # no need to compute vector if the previous iteration has converged and (dt hasn't changed or dt isn't used in the weakform)
-        # in principle, need to compute 'matrix' only if tangent stiffness has been updated to elastic.
-        # in those cases, self.assemble_global_mat(compute = 'matrix') should be more efficient
-        # save statev start values
+        self.sv_start = dict(self.sv)
+        self.current.assemble_global_mat(compute)
 
     def update(self, pb, compute="all"):
         """
