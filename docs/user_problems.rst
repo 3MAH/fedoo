@@ -95,7 +95,13 @@ are:
 
 The problem may have ``problem.dtime == 0`` during initialization. A custom
 weak form must not divide by ``dtime`` in that state. Time-dependent terms can
-be omitted until a positive increment is supplied. See
+be omitted until a positive increment is supplied.
+
+A weak form whose tangent matrix depends on the time step, for instance
+through a rate term discretized as ``1 / dtime``, sets the class attribute
+``tangent_depends_on_dt = True``. The prediction of an increment reuses the
+matrix of the previous one: with this attribute, the matrix assembled with
+the new time step is used instead when the time step changed. See
 :ref:`sphx_glr_examples_custom_weak_forms_navier_stokes.py`
 (:download:`navier_stokes.py <../examples/custom_weak_forms/navier_stokes.py>`)
 for a complete nonlinear example.
@@ -166,8 +172,12 @@ Argument             Meaning
                      ``(4, n_points)``.
 ``temperature``      Gauss-point temperatures, or ``None`` when no
                      temperature field is available.
-``ndi``              Number of direct components: 3 normally and 2 for the
-                     plane-stress interface.
+``ndi``              Number of direct components: 3 normally, 2 in plane
+                     stress (``"2Dstress"``) and 1 in uniaxial stress
+                     (``"1Dstress"``, beam fibers). A callback is only
+                     called with 2 or 1 for the states listed in its
+                     ``reduced_states``; it must then return a stress whose
+                     out-of-state components are zero.
 ``tangent_mode``     User-defined tangent selector forwarded unchanged by
                      Fedoo.
 ``start``            True during initialization; False for every material

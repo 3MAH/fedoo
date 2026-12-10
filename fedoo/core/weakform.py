@@ -75,6 +75,13 @@ class WeakFormBase:
 
     __dic = {}
 
+    #: True if the tangent matrix of the weak form depends on the time step
+    #: (e.g. a rate term discretized as ``1 / dt``). The nonlinear solver then
+    #: refreshes the matrix used for the prediction of an increment whose time
+    #: step differs from the previous one. Declared by the weak form that
+    #: holds the term, not by a sum of weak forms.
+    tangent_depends_on_dt = False
+
     def __init__(self, name="", space=None):
         assert isinstance(name, str), "An name must be a string"
         self.__name = name
@@ -139,6 +146,15 @@ class WeakFormBase:
 
     def get_weak_equation(self, assembly):
         return NotImplemented
+
+    def get_nodal_vector(self, assembly, pb):
+        """Internal nodal vector that is not a Gauss-point integral, or 0.
+
+        Added to the residual of the weak equation, with the same sign: a
+        lumped storage, for instance, acts on nodal values. The vector has one
+        value per variable and node, in the global DOF order.
+        """
+        return 0
 
     def set_storage(self, storage, evolution=None):
         """Attach a time-storage weakform to this static weakform.
@@ -374,6 +390,21 @@ class WeakFormSum(WeakFormBase):
         """Iterate over the already flattened list of weakforms."""
         yield from self._list_weakform
 
+    @property
+    def tangent_depends_on_dt(self):
+        """True if the tangent of one of the weak forms depends on the time step.
+
+        Read only: the flag is declared by the weak forms of the sum.
+        """
+        return any(wf.tangent_depends_on_dt for wf in self._list_weakform)
+
+    @tangent_depends_on_dt.setter
+    def tangent_depends_on_dt(self, value):
+        raise AttributeError(
+            "tangent_depends_on_dt cannot be set on a sum of weak forms: set it "
+            "on the weak form that holds the time-dependent term."
+        )
+
     def copy(self):
         """Return a recursive shallow copy of the weak-form sum."""
         new_weakform = shallow_copy(self)
@@ -410,6 +441,9 @@ class WeakFormSum(WeakFormBase):
                 )  # generate a list of mat_lumping value for each elementary op
             Diff += Diff_wf
         return Diff
+
+    def get_nodal_vector(self, assembly, pb):
+        return sum(wf.get_nodal_vector(assembly, pb) for wf in self._list_weakform)
 
     def initialize(self, assembly, pb):
         for wf in self._list_weakform:

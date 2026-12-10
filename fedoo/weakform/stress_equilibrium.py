@@ -31,6 +31,11 @@ class StressEquilibrium(WeakFormBase):
       * The consistent geometric stiffness is enabled automatically for
         finite-strain tangent conversion. Set ``geometric_stiffness``
         explicitly to override that default.
+      * The stiffness uses the standard rule of the mesh element. For
+        reduced integration on triangles and tetrahedra, select the element
+        ``tri3r``, ``tri6r``, ``tet4r`` or ``tet10r`` with ``elm_type`` in
+        ``Assembly.create``, or set ``n_elm_gp``. Inertia has its own
+        quadrature settings.
 
     Parameters
     ----------
@@ -89,6 +94,12 @@ class StressEquilibrium(WeakFormBase):
             self.space.new_vector("Disp", ("DispX", "DispY"))
 
         self.constitutivelaw = constitutivelaw
+        if getattr(constitutivelaw, "is_thermomechanical", False):
+            if incompressibility is not None:
+                raise NotImplementedError(
+                    "Coupled materials currently require the standard strain operator."
+                )
+            self.assembly_options["assume_sym"] = False
         # Tag a second-order (dynamic) evolution. The mass term is resolved from
         # the material density (or an explicit set_inertia) at integrator
         # compile time, so a set_density() call made after the weakform is built
@@ -198,6 +209,13 @@ class StressEquilibrium(WeakFormBase):
         if self.incompressibility == "fbar":
             DiffOp = DiffOp + self._get_fbar_tangent_op(
                 assembly, eps, H, initial_stress
+            )
+
+        dsdT = assembly.sv.get("StressTemperatureTangent")
+        if dsdT is not None and "Temp" in self.space.list_variables():
+            temperature = self.space.variable("Temp")
+            DiffOp += sum(
+                eps[i].virtual * temperature * dsdT[i] for i in range(6) if eps[i] != 0
             )
 
         if self.space.is_axisymmetric:
@@ -379,6 +397,13 @@ class StressEquilibrium(WeakFormBase):
 
     def initialize(self, assembly, pb):
         """Initialize the weakform at the begining of a problem."""
+        if (
+            getattr(self.constitutivelaw, "is_thermomechanical", False)
+            and self.incompressibility is not None
+        ):
+            raise NotImplementedError(
+                "Coupled thermal solids do not yet support incompressibility projections."
+            )
         # TO DO: change stress initialization to remove initial stress
         # term in the global vector assembly
 
@@ -412,6 +437,10 @@ class StressEquilibrium(WeakFormBase):
                 np.zeros((6, assembly.n_gauss_points), order="F")
             )
         assembly.sv["DispGradient"] = 0
+        # tangent_mode="auto" of the material: the solver switches it per
+        # increment through _set_automatic_tangent
+        assembly._automatic_consistent_tangent = False
+        assembly.current._automatic_consistent_tangent = False
 
         if self.space.is_axisymmetric:
             # ``assembly.mesh`` is treated as the *reference* configuration:
@@ -699,6 +728,26 @@ class StressEquilibrium(WeakFormBase):
             # if updated lagragian method -> reset the mesh to the begining
             # of the increment
             assembly.set_disp(pb.get_disp())
+
+    # The solver switches an automatic tangent to the consistent one as soon
+    # as the residual has dropped (auto_tangent_switch_ratio), not only when it
+    # stalls: a continuum tangent converges linearly without stalling.
+    _automatic_tangent_on_progress = True
+
+    def _set_automatic_tangent(self, assembly, active):
+        """Select the consistent (True) or continuum (False) material tangent.
+
+        Only a constitutive law with ``supports_automatic_tangent`` (a Simcoon
+        law with ``tangent_mode="auto"``) takes part. The law reads the choice
+        at its next update: when the solver switches within an increment, it
+        updates the law again at the current iterate before assembling the
+        matrix of that iteration. Returns whether the weak form takes part.
+        """
+        if not getattr(self.constitutivelaw, "supports_automatic_tangent", False):
+            return False
+        assembly._automatic_consistent_tangent = active
+        assembly.current._automatic_consistent_tangent = active
+        return True
 
     def set_start(self, assembly, pb):
         """Start a new time increment."""
@@ -1346,8 +1395,8 @@ _CORATES = {
 
 # box tangent of each simcoon corate -> dS/dE (sim.Lt_convert key)
 _BOX_TO_DSDE = {
-    0: "DsigmaDe_JaumannDD_2_DSDE",
-    1: "DsigmaDe_GreenNaghdiDD_2_DSDE",
-    2: "DsigmaDe_2_DSDE",
-    3: "DsigmaDe_2_DSDE",
+    0: "DtauDe_JaumannDD_2_DSDE",
+    1: "DtauDe_GreenNaghdiDD_2_DSDE",
+    2: "DtauDe_2_DSDE",
+    3: "DtauDe_2_DSDE",
 }

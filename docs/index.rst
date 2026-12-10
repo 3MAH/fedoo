@@ -16,19 +16,19 @@ Welcome to FEDOO's documentation!
    install
    quick_start
    mesh
-   elements
    constitutive_law
    weak_form
    assembly
    time
+   thermomechanical
    problem
    boundary_conditions
-   poromechanics
    post_processing
+   elements
+   poromechanics
    heterogeneous
    user_problems
    examples/index
-   
 
 Indices and tables
 ==================

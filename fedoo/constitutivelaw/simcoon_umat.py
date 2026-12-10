@@ -3,7 +3,7 @@
 
 from fedoo.core import base
 from fedoo.core.base import InvalidKinematicStateError
-from fedoo.core.mechanical3d import MechanicalUMAT
+from fedoo.core.mechanical3d import MechanicalUMAT, _constitutive_corate
 import simcoon as sim
 
 _CORATE_CODES = {
@@ -31,14 +31,22 @@ class Simcoon(MechanicalUMAT):
         (``EPICP_closed``, ``ZENER_closed``...; same props and statev layout).
     props: numpy.array
         The constitive laws properties
-    tangent_mode : int, optional
-        Tangent operator requested from the Simcoon UMAT, forwarded unchanged
-        (simcoon >= 2.0 numbering):
+    tangent_mode : int or "auto", optional
+        Tangent operator requested from the Simcoon UMAT (simcoon >= 2.0
+        numbering):
 
         * ``0``: elastic operator (no tangent assembly, :math:`L_t = L`).
-        * ``1``: continuum tangent (fedoo default).
+        * ``1``: continuum tangent.
         * ``2``: algorithmic (consistent) tangent of the integrator that ran.
           This is the simcoon default.
+        * ``"auto"`` (default): the nonlinear solver chooses at each Newton
+          iteration. Each increment starts with the continuum tangent, which
+          is robust on a large step, and switches to the algorithmic one once
+          the residual has dropped by the ``auto_tangent_switch_ratio`` of
+          :meth:`fedoo.problem.NonLinear.set_nr_criterion` (quadratic
+          convergence near the solution), or when it stalls. An increment
+          retried after a failure starts with the algorithmic tangent. Outside
+          a nonlinear solver, ``"auto"`` requests the continuum tangent.
 
         Simcoon 2.3 no longer accepts ``tangent_mode=3``: the integration
         algorithm is selected with ``integrator``, not with a tangent mode.
@@ -47,10 +55,11 @@ class Simcoon(MechanicalUMAT):
         change the tangent. Simcoon versions before 2.0 used another
         numbering (``0`` continuum, ``1`` algorithmic): a script written for
         them must be renumbered. The attribute ``tangent_mode`` can also be
-        changed after construction. The default ``None`` selects ``1``, or
-        ``2`` with ``integrator="closest_point"``, which only returns its
-        algorithmic operator. It is resolved once, at construction: when
-        ``integrator`` is changed afterwards, set ``tangent_mode`` as well.
+        changed after construction. The default ``None`` selects ``"auto"``,
+        whatever the integrator. Before fedoo 1.3 it selected ``1`` unless
+        ``integrator="closest_point"`` was given, so that the unified SMA
+        laws, which simcoon integrates with the closest point by default,
+        got the continuum tangent of that integrator.
     name : str
         The name of the constitutive law
     ncp : {"fischer_burmeister", "min"}, default="fischer_burmeister"
@@ -77,8 +86,7 @@ class Simcoon(MechanicalUMAT):
         own algorithm, such as ``ZENER_closed``, has none).
 
     ``ncp`` and ``integrator`` are keyword-only and are also attributes that
-    can be changed after construction (``tangent_mode`` does not follow a
-    change of ``integrator``).
+    can be changed after construction.
 
     Alternative constructor
     -----------------------
@@ -113,8 +121,12 @@ class Simcoon(MechanicalUMAT):
       stiffness / hardening parameters with this convention or the
       response will not match the intended material orientation.
 
-    * Hyperelastic laws (those with ``_Lt_from_F = True``) are gated on
-      plane stress; they remain compatible with 2Daxi at
+    * Hyperelastic laws (those with ``_Lt_from_F = True``) run in plane
+      stress (``2Dstress``) or uniaxial stress (``1Dstress``) only when
+      simcoon condenses the state itself, which fedoo asks through
+      ``simcoon.condensation_serves``; otherwise a ``NotImplementedError`` is
+      raised. Unsupported reduced states are refused for strain-driven laws
+      as well. They remain compatible with 2Daxi at
       finite strain provided the F[θθ] = r/R fix is in effect (see
       :func:`fedoo.weakform.stress_equilibrium._comp_grad_disp`).
 
@@ -141,11 +153,22 @@ class Simcoon(MechanicalUMAT):
 
         simcoon answers: its log-strain boxes, the modular material among them,
         and the hyperelastic kernels built on F are served; the rate law and the
-        small-strain-only laws are not. A simcoon without the total formulation
-        (2.1) serves none, and the law keeps the rate update.
+        small-strain-only laws are not.
         """
-        serves = getattr(sim, "total_formulation_serves", None)
-        return serves is not None and serves(self.umat_name)
+        return bool(sim.total_formulation_serves(self.umat_name))
+
+    def _serves_reduced_state(self, ndi, assembly=None):
+        """Whether simcoon condenses the reduced state ``ndi`` for this law.
+
+        The question is asked for the formulation the law is run with on
+        ``assembly``: simcoon validates a condensed state per kinematic form,
+        and a law served in rate form may not be under the total formulation.
+        """
+        total = assembly is not None and _constitutive_corate(assembly) is None
+        if ndi == 3:
+            return True
+        options = {"kinematic_form": "total"} if total else {}
+        return bool(sim.condensation_serves(self.umat_name, ndi, **options))
 
     @property
     def manages_material_frame(self):
@@ -191,10 +214,10 @@ class Simcoon(MechanicalUMAT):
         modular_material : simcoon.modular.ModularMaterial
             Composable Simcoon material containing an elasticity block and
             zero or more inelastic mechanisms.
-        tangent_mode : int, optional
+        tangent_mode : int or "auto", optional
             Tangent operator requested from the Simcoon ``MODUL`` UMAT: ``0``
-            elastic, ``1`` continuum (default), ``2`` algorithmic. See
-            :class:`Simcoon`.
+            elastic, ``1`` continuum, ``2`` algorithmic, ``"auto"`` (default)
+            chosen by the nonlinear solver. See :class:`Simcoon`.
         name : str, optional
             Fedoo constitutive-law registration name.
         ncp, integrator : str, optional
@@ -459,12 +482,27 @@ class Simcoon(MechanicalUMAT):
 
     @staticmethod
     def _default_tangent_mode(tangent_mode, integrator):
-        """Resolve ``tangent_mode=None``: the closest-point integrator only
-        returns its algorithmic operator, the cutting plane keeps the
-        historical continuum tangent."""
-        if tangent_mode is None:
-            return 2 if integrator == "closest_point" else 1
-        return tangent_mode
+        """Resolve ``tangent_mode=None`` to ``"auto"``.
+
+        ``integrator`` is not read: the algorithmic operator is the consistent
+        one whichever integrator ran, including the law's own under ``None``
+        (the closest point for the unified SMA laws).
+        """
+        del integrator
+        return "auto" if tangent_mode is None else tangent_mode
+
+    @property
+    def supports_automatic_tangent(self):
+        """True when the solver chooses the tangent (``tangent_mode="auto"``)."""
+        return isinstance(self.tangent_mode, str) and self.tangent_mode == "auto"
+
+    def _tangent_mode_for(self, assembly):
+        """Resolve ``"auto"``: algorithmic (``2``) once the solver has
+        switched ``assembly`` to the consistent tangent, continuum (``1``)
+        otherwise."""
+        if not self.supports_automatic_tangent:
+            return self.tangent_mode
+        return 2 if getattr(assembly, "_automatic_consistent_tangent", False) else 1
 
     def __init__(
         self,
@@ -1315,13 +1353,6 @@ class Simcoon(MechanicalUMAT):
             raise ValueError(
                 "Invalid umat_name: expected a 5-letter simcoon name, optionally with the _closed suffix."
             )
-
-    def get_tangent_matrix(self, assembly, dimension=None):
-        # Simcoon >= 2.3 already condenses ndi=2 tangents. A second
-        # condensation would divide by the zero out-of-plane stiffness.
-        if assembly.space.get_dimension() == "2Dstress":
-            return assembly.sv["TangentMatrix"]
-        return super().get_tangent_matrix(assembly, dimension)
 
     def _umat_options(self, assembly, *, in_material_frame, ndi):
         wf = getattr(assembly, "weakform", None)
