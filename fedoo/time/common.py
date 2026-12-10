@@ -9,6 +9,11 @@ from fedoo.core.base import AssemblyBase
 from fedoo.core.matrix import as_global_csr
 from fedoo.core.time_evolution import normalize_time_evolution
 from fedoo.core.weakform import WeakFormBase, WeakFormSum
+from fedoo.lib_elements.element_list import (
+    CombinedElement,
+    get_default_n_gp,
+    get_element,
+)
 from fedoo.weakform.inertia import Inertia
 
 
@@ -51,6 +56,42 @@ def resolve_dissipation(weakform):
     if getattr(weakform, "dissipation", None) is not None:
         return weakform.dissipation
     return weakform.get_dissipation()
+
+
+def storage_integration(source, storage):
+    """Return the ``(elm_type, n_elm_gp)`` used to assemble a storage term.
+
+    Inertia defaults to the mesh element and its standard rule. Combined
+    elements retain their structural interpolation for inertia. A storage
+    weak form can override either choice in its assembly options.
+
+    ``storage`` may be a sum: None is returned when its terms do not agree
+    on one integration.
+    """
+    choices = {_storage_integration(source, wf) for wf in storage.iter_leaf()}
+    return choices.pop() if len(choices) == 1 else None
+
+
+def _storage_integration(source, storage):
+    mesh = source.mesh
+    options = storage.assembly_options
+    default_type = source.elm_type
+    if isinstance(storage, Inertia) and not isinstance(
+        get_element(source.elm_type), CombinedElement
+    ):
+        default_type = mesh.elm_type
+    requested_type = options.get("elm_type", mesh.elm_type)
+    elm_type = requested_type or default_type
+    n_elm_gp = options.get("n_elm_gp", elm_type)
+    if requested_type is not None or n_elm_gp is not None:
+        if n_elm_gp is None:
+            n_elm_gp = get_default_n_gp(elm_type, mesh)
+        return elm_type, n_elm_gp
+    # a density given at the gauss points of source cannot be moved
+    density = np.asarray(getattr(storage, "density", 0.0))
+    if density.ndim and density.shape[-1] == source.n_gauss_points != mesh.n_elements:
+        return source.elm_type, source.n_elm_gp
+    return elm_type, get_default_n_gp(elm_type, mesh)
 
 
 def build_storage_assembly(assembly, evolution):
@@ -102,8 +143,21 @@ def build_storage_assembly(assembly, evolution):
                 "separate leaf assemblies. Combine those parts with AssemblySum."
             )
 
-        storage = storages[0] if len(storages) == 1 else WeakFormSum(storages)
-        storage_assembly = Assembly.create(storage, source.mesh, source.elm_type)
+        by_rule = {}
+        for storage in storages:
+            for term in storage.iter_leaf():
+                rule = _storage_integration(source, term)
+                by_rule.setdefault(rule, []).append(term)
+        parts = [
+            Assembly.create(
+                terms[0] if len(terms) == 1 else WeakFormSum(terms),
+                source.mesh,
+                elm_type,
+                n_elm_gp=n_elm_gp,
+            )
+            for (elm_type, n_elm_gp), terms in by_rule.items()
+        ]
+        storage_assembly = parts[0] if len(parts) == 1 else AssemblySum(parts)
         groups.append(
             StorageAssemblyGroup(
                 source_assembly=source,

@@ -32,9 +32,14 @@ def test_options_reach_the_law():
     law = fd.constitutivelaw.Simcoon(
         "EPICP", EPICP, name="law_opt_attr", ncp="min", integrator="closest_point"
     )
-    assert (law.ncp, law.integrator, law.tangent_mode) == ("min", "closest_point", 2)
+    assert (law.ncp, law.integrator, law.tangent_mode) == (
+        "min",
+        "closest_point",
+        "auto",
+    )
     assert (
-        fd.constitutivelaw.Simcoon("EPICP", EPICP, name="law_opt_def").tangent_mode == 1
+        fd.constitutivelaw.Simcoon("EPICP", EPICP, name="law_opt_def").tangent_mode
+        == "auto"
     )
 
 

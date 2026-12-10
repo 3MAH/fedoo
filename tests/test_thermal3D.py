@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 import fedoo as fd
 from fedoo.core.weakform import WeakFormSum
@@ -15,6 +16,38 @@ def test_thermal_weakforms_do_not_inherit_the_material_name():
 
     assert fd.weakform.HeatEquation(material).name == ""
     assert fd.weakform.HeatCapacity(material).name == ""
+
+
+@pytest.mark.parametrize("capacity_points", [None, 4])
+def test_backward_euler_uses_independent_capacity_quadrature(capacity_points):
+    fd.ModelingSpace("2Dplane")
+    mesh = fd.Mesh(
+        np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]), np.array([[0, 1, 2]]), "tri3"
+    )
+    material = fd.constitutivelaw.ThermalProperties(2.0, 3.0, 4.0)
+    wf = fd.weakform.HeatEquation(material)
+    capacity = wf.get_storage()
+    capacity.assembly_options["mat_lumping"] = False
+    if capacity_points is not None:
+        capacity.assembly_options["n_elm_gp"] = capacity_points
+    conduction = fd.Assembly.create(wf, mesh, n_elm_gp=1)
+    integrator = fd.time.BackwardEuler()
+    compiled = integrator.compile_assembly(conduction)
+    storage, stiffness = compiled.list_assembly
+    assert stiffness is conduction
+    assert stiffness.n_elm_gp == 1
+    assert storage.n_elm_gp == (3 if capacity_points is None else capacity_points)
+    assert integrator.compile_assembly(compiled) is compiled
+    assert compiled.list_assembly == [storage, stiffness]
+
+    problem = fd.problem.NonLinear(conduction)
+    problem.set_time_integrator(fd.time.FIRST_ORDER, integrator)
+    problem.set_solver("direct_scipy")
+    problem.bc.add("Dirichlet", [0, 1], "Temp", 0.0)
+    problem.bc.add("Neumann", [2], "Temp", 1.0)
+    problem.nlsolve(dt=1.0, tmax=1.0, update_dt=False, print_info=0)
+    # On this unit right triangle, K[2, 2] = C[2, 2] = 1.
+    np.testing.assert_allclose(problem.get_temp(), [0, 0, 0.5], atol=1e-10)
 
 
 def _legacy_transient_heat_equation(material):
@@ -103,6 +136,4 @@ def test_thermal3D():
 
 
 if __name__ == "__main__":
-    import pytest
-
     pytest.main([__file__])

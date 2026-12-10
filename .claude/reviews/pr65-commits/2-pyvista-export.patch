@@ -1,0 +1,49 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -16,6 +16,9 @@
+   With `true_drilling_rotation=False`, a rigid rotation about the shell normal
+   no longer produces spurious membrane strains and drilling reactions. The
+   default `true_drilling_rotation=True` is unaffected.
++- Skip private section-recovery arrays (names starting with `_`) when
++  converting Gauss-point data to nodes in `DataSet.to_pyvista`/`to_vtk`.
++  Nonlinear and laminate shell results export again.
+ - Use the polar area moment Iyy + Izz for beam axial rotary inertia, rather
+   than the Saint-Venant torsion constant Jx. Torsional stiffness remains G*Jx.
+ - Make shell thickness strain epsilon0 - z*kappa consistent with the existing
+diff --git a/fedoo/core/dataset.py b/fedoo/core/dataset.py
+--- a/fedoo/core/dataset.py
++++ b/fedoo/core/dataset.py
+@@ -2306,6 +2306,8 @@
+ 
+             if gp_data_to_node and not self._is_multimesh():
+                 for key in self.gausspoint_data:
++                    if key.startswith("_"):
++                        continue  # private section-recovery storage
+                     pv_data.point_data[key] = self.get_data(key, data_type="Node").T
+ 
+             return pv_data
+diff --git a/tests/test_shell_output_points.py b/tests/test_shell_output_points.py
+--- a/tests/test_shell_output_points.py
++++ b/tests/test_shell_output_points.py
+@@ -306,6 +306,20 @@
+     del loaded.gausspoint_data["_ShellStress"]
+     # A nonlinear resultant does not invent an elastic stress distribution.
+     assert "Stress" not in loaded.shell_derived_fields()
++
++
++def test_nonlinear_shell_exports_to_pyvista():
++    pytest.importorskip("pyvista")
++    law = fd.constitutivelaw.ShellHomogeneousNonLinear(
++        fd.constitutivelaw.ElasticIsotrop(1000, 0.25), 2
++    )
++    pb, assembly, law = shell_problem(law)
++    result = pb.get_results(assembly, ["Stress"])
++    assert result.gausspoint_data["_ShellStress"].ndim == 3
++    grid = result.to_pyvista()
++    # Private thickness storage is not a nodal field.
++    assert "_ShellStress" not in grid.point_data
++    assert "Stress" in grid.point_data
+ 
+ 
+ @pytest.mark.parametrize("source", ["stored", "recomputed"])

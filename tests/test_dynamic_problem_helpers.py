@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 from scipy import sparse
 
 import fedoo as fd
@@ -46,6 +47,36 @@ def test_iter_leaf_preserves_assembly_sum_hierarchy():
 
     weakform_sum = assembly_1.weakform + assembly_2.weakform
     assert list(weakform_sum.iter_leaf()) == weakform_sum.list_weakform
+
+
+@pytest.mark.parametrize("structure", ["beam", "shell"])
+def test_combined_elements_keep_structural_interpolation_for_inertia(structure):
+    fd.ModelingSpace("3D")
+    material = fd.constitutivelaw.ElasticIsotrop(1200, 0.25)
+    material.set_density(2.0)
+    if structure == "beam":
+        mesh = fd.Mesh(
+            np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]), np.array([[0, 1]]), "lin2"
+        )
+        section = fd.constitutivelaw.BeamCircular(material, 0.02)
+        weakform = fd.weakform.BeamEquilibrium(section)
+        expected_type = "beam"
+    else:
+        mesh = fd.mesh.rectangle_mesh(2, 2, 0, 1, 0, 1, "quad4", ndim=3)
+        section = fd.constitutivelaw.ShellHomogeneous(material, 0.05)
+        weakform = fd.weakform.PlateEquilibrium(section)
+        expected_type = "pquad4mitc"
+    assembly = fd.Assembly.create(weakform, mesh)
+
+    storage = build_storage_assembly(assembly, fd.time.SECOND_ORDER).assembly
+    assert isinstance(storage, fd.Assembly)
+    assert storage.elm_type == expected_type
+    assert storage.n_elm_gp == 4
+    assert {type(term) for term in storage.weakform.iter_leaf()} == {
+        fd.weakform.Inertia,
+        fd.weakform.RotaryInertia,
+    }
+    assert fd.time.Newmark().compile_assembly(assembly) is assembly
 
 
 def test_as_global_csr_normalizes_placeholder_and_shape():

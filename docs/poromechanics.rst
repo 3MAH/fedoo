@@ -278,6 +278,18 @@ volume), Coussy a modulus :math:`N` constant per unit reference volume
 (:math:`\dot p / N`). Both coincide for incompressible constituents
 (:math:`1/M = 0`), which is the classical biphasic model of soft tissues.
 
+Time integration
+----------------
+
+The fluid mass balance is integrated with a backward-Euler scheme: the
+coupling and storage blocks of the tangent matrix are proportional to
+:math:`1/\Delta t`. The time step may change during a computation
+(``update_dt=True``, or successive calls to
+:py:meth:`~fedoo.problem.NonLinear.nlsolve`): the prediction of an increment
+then uses the matrix assembled with the new time step. With a rate-dependent
+skeleton law, the tangent of the law itself is only updated by the first
+Newton-Raphson iteration.
+
 Sign conventions
 ----------------
 

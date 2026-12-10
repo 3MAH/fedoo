@@ -1,5 +1,4 @@
-r"""Problem-level time integration helpers.
-
+r"""
 =====================================
 Time Integration (:mod:`fedoo.time`)
 =====================================
@@ -28,6 +27,40 @@ Examples: :ref:`sphx_glr_examples_thermal_thermal_conduction_2d.py`
 (:class:`BackwardEuler` on a heat equation) and
 :ref:`sphx_glr_examples_dynamics_rigid_body_bounce.py` (:class:`Newmark` on a
 rigid body with contact).
+
+Spatial quadrature for transient terms
+======================================
+
+The spatial and storage weak forms can use different Gauss rules.
+Set ``n_elm_gp`` on the spatial assembly or in the spatial weak form's
+``assembly_options``. Set the storage rule in the storage weak form's own
+``assembly_options``.
+
+For transient conduction on a ``tri6`` mesh, this example uses three Gauss
+points for conduction and six for heat capacity:
+
+.. code-block:: python
+
+   wf = fd.weakform.HeatEquation(thermal_material)
+   wf.get_storage().assembly_options["n_elm_gp"] = 6
+   assembly = fd.Assembly.create(wf, mesh, n_elm_gp=3)
+   pb = fd.problem.NonLinear(assembly)
+   pb.set_time_integrator(fd.time.FIRST_ORDER, fd.time.BackwardEuler())
+
+Without the capacity override, Backward Euler uses the standard element rule
+(seven Gauss points for ``tri6``). An uncoupled ``HeatEquation`` requests a
+lumped capacity, which quadratic elements such as ``tri6`` replace by the
+consistent one, with a ``UserWarning``.
+
+For mechanical dynamics, pass an ``Inertia`` weak form to
+``StressEquilibrium.set_inertia()`` to override the mass rule. With the
+defaults, plane ``tri6`` uses three Gauss points for stiffness and seven for
+inertia, and ``tet10`` uses four for stiffness and fifteen for inertia.
+
+Backward Euler, Newmark, and generalized-alpha share an assembly when its
+element and quadrature match. If the rules differ, the integrator assembles
+the storage term separately. A problem created with a single assembly can
+then expose an ``AssemblySum`` through ``pb.assembly``.
 
 Static analysis
 ===============
