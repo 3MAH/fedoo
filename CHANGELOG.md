@@ -38,7 +38,79 @@ Known gaps and planned work, not yet in a release. An item moves to
   `weakform`), and shared helpers for the neighbouring thermo-mechanical
   tests.
 
+- **Pardiso** (pypardiso, Intel): measure solver performance on this backend.
+  Keep the Pardiso solver across the Newton iterations and
+  redo only the numerical factorization (phase 22) while the sparsity pattern
+  does not change, as done for python-mumps; check the number of MKL threads
+  on hybrid Intel chips; measure LDL^T against LU before extending the
+  automatic symmetric factorization to Pardiso.
+
 ## [Unreleased]
+
+### Added
+
+- Optional Numba assembly kernels fuse element products, sum into the global
+  CSR matrix in parallel, and apply differential operators to vectors. Install
+  Numba to enable the kernels. The parallel kernels use
+  `fedoo.get_config()["N_THREADS"]` (1 runs them serially). Assembly uses
+  NumPy when Numba is unavailable.
+- Automatic Numba and standalone MUMPS thread counts use detected performance
+  cores on supported hybrid Windows and Intel Linux systems, as on Apple Silicon.
+
+### Changed
+
+- Finite-strain kinematics and corotational shell and beam updates use
+  Simcoon batch calls on `N_THREADS` threads. This covers F and det F in the
+  standard, F-bar, mean-dilatation and mixed formulations, rotation
+  conversions, the inverse left Jacobian of SO(3), and logarithmic strains.
+  In a benchmark on 400,000 points with four threads, F and det F took
+  0.005 s (previously 0.017 s) and matrix-to-rotation-vector conversion took
+  0.009 s (previously 0.22 s).
+
+- **`set_solver(symmetric=None)` is the default** (was `False`): with the
+  direct solver of python-mumps, a symmetric-indefinite LDL^T factorization
+  is used when every assembly of the problem is assembled with
+  `assume_sym=True`, and LU otherwise. The choice is made at each solve;
+  `symmetric=False` forces LU. Results change at round-off level.
+- PETSc (petsc4py, optional and installed by the user) is detected at import
+  and initialized at its first use, with the options of the command line. The
+  solver is kept across the solves of a problem and its matrix updated in
+  place; `reuse_preconditioner=True` keeps the preconditioner; GAMG gets the
+  rigid body modes as near null space (`near_null_space=True`); `rtol`, `atol`
+  and `max_it` options; `symmetric=True` uses a MUMPS Cholesky factorization.
+  With `-mpi_linear_solver_server` PETSc is initialized when fedoo is
+  imported, and the python-mumps contexts use `MPI_COMM_SELF` under mpiexec.
+- Assembly skips multiplication by unit coefficients and applies Gauss
+  weights once to coefficients shared by several terms. It uses closed-form
+  determinants and inverses for 2x2 and 3x3 Jacobians and caches the CSR
+  structure of elementary operators in updated Lagrangian analyses.
+- From the second solve onward, the matrix reduced by the boundary conditions
+  retains explicit zeros to preserve its sparsity pattern. When the pattern
+  stays the same, standalone MUMPS reuses its ordering and symbolic
+  factorization and updates matrix values in place.
+- python-mumps, on every platform: the number of threads is set by fedoo
+  (ICNTL(16), at most 8 and at most the performance cores) unless
+  `OMP_NUM_THREADS` is set. MUMPS gains little beyond 8 threads and loses a
+  lot on efficiency cores.
+- macOS: `KMP_BLOCKTIME=1` is set at import (unless already defined, and not
+  when pypardiso is installed). The default of LLVM's OpenMP runtime there
+  (passive wait) puts the threads to sleep between the many short parallel
+  regions of MUMPS, whose LDL^T factorization was about 2.8 times slower on
+  8 threads.
+- Rotations of the stresses, strains and tangent matrices of the constitutive
+  laws go through `simcoon.rotate_voigt` (one parallel loop instead of a scipy
+  `Rotation` built point by point), and the simcoon batch calls (`umat`,
+  `objective_rate`, `Lt_convert`, `rotate_voigt`) run on
+  `fedoo.get_config()["N_THREADS"]` threads (0, the default: all the cores).
+
+### Fixed
+
+- `set_solver(..., symmetric=True)` with python-mumps 0.0.6, whose `Context`
+  has no `sym` argument, raised `NotImplementedError`: the symmetry is now
+  given with the matrix (`set_matrix(A, symmetric=True)`).
+- Expose standalone MUMPS as `get_config()["USE_MUMPS"]` and fix a
+  `KeyError` when enabling PETSc or another direct solver through
+  `get_config()`.
 
 ## [1.3.0] - 2026-12-07
 

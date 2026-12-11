@@ -2,6 +2,132 @@ from itertools import product
 
 import numpy as np
 
+_KERNELS = []  # [small_det, small_inv] numba kernels, or [None, None]
+_JACOBIAN_3X3_REL_TOL = 1e-8
+_EMPTY_MASK = np.empty(0, dtype=bool)
+
+
+def _kernels():
+    """Return the numba det/inv kernels, or [None, None] without numba.
+
+    Imported on first use: fedoo.core imports this module.
+    """
+    if not _KERNELS:
+        try:
+            from fedoo.core._numba_kernels import small_det, small_inv
+        except ImportError:
+            small_det = small_inv = None
+        _KERNELS.extend((small_det, small_inv))
+    return _KERNELS
+
+
+def _as_stack(a):
+    """(..., d, d) float64 array as a C contiguous (n, d, d) stack, or None if
+    the numba kernels do not apply."""
+    if (
+        a.dtype != np.float64
+        or a.ndim < 2
+        or a.shape[-1] not in (2, 3)
+        or a.shape[-2] != a.shape[-1]
+        or a.size == 0
+        or _kernels()[0] is None
+    ):
+        return None
+    from fedoo.core._sparsematrix import _set_numba_threads
+
+    _set_numba_threads()
+    return np.ascontiguousarray(a).reshape(-1, a.shape[-1], a.shape[-1])
+
+
+def _det_3x3(a):
+    return (
+        a[..., 0, 0] * (a[..., 1, 1] * a[..., 2, 2] - a[..., 1, 2] * a[..., 2, 1])
+        + a[..., 0, 1] * (a[..., 1, 2] * a[..., 2, 0] - a[..., 1, 0] * a[..., 2, 2])
+        + a[..., 0, 2] * (a[..., 1, 0] * a[..., 2, 1] - a[..., 1, 1] * a[..., 2, 0])
+    )
+
+
+def _jacobians_needing_lapack(a, det):
+    # Compare against a bound on the determinant based on the row 1-norms.
+    # Unlike an absolute determinant threshold, this is insensitive to scale.
+    scale = np.prod(np.sum(np.abs(a), axis=-1), axis=-1)
+    tiny = np.finfo(np.result_type(scale.dtype, np.float32)).tiny
+    return (
+        ~np.isfinite(scale)
+        | ~np.isfinite(det)
+        | (scale < tiny)
+        | (np.abs(det) <= _JACOBIAN_3X3_REL_TOL * scale)
+    )
+
+
+def _small_det(a):
+    """Closed-form determinants, with a LAPACK fallback for suspect 3x3 matrices."""
+    is_3x3 = a.shape[-1] == 3
+    stack = _as_stack(a)
+    if stack is not None:
+        out = np.empty(len(stack))
+        flagged = np.empty(len(stack), dtype=bool) if is_3x3 else _EMPTY_MASK
+        if _kernels()[0](stack, out, flagged, _JACOBIAN_3X3_REL_TOL):
+            out[flagged] = np.linalg.det(stack[flagged])
+        return out.reshape(a.shape[:-2])
+    if not is_3x3:
+        return a[..., 0, 0] * a[..., 1, 1] - a[..., 0, 1] * a[..., 1, 0]
+    with np.errstate(over="ignore", invalid="ignore"):
+        det = np.asarray(_det_3x3(a))
+        flagged = _jacobians_needing_lapack(a, det)
+    if np.any(flagged):
+        det[flagged] = np.linalg.det(a[flagged])
+    return det[()]
+
+
+def _small_inv(a):
+    """Inverses of a stack of square matrices: closed form (adjugate) for 2x2
+    and 3x3, with a LAPACK fallback on suspect 3x3 matrices.
+
+    Singular matrices raise LinAlgError from numpy.linalg.inv.
+    """
+    if a.shape[-1] not in (2, 3) or a.shape[-2] != a.shape[-1]:
+        return np.linalg.inv(a)
+    is_3x3 = a.shape[-1] == 3
+    stack = _as_stack(a)
+    if stack is not None:
+        out = np.empty_like(stack)
+        flagged = np.empty(len(stack), dtype=bool) if is_3x3 else _EMPTY_MASK
+        if _kernels()[1](stack, out, flagged, _JACOBIAN_3X3_REL_TOL):
+            if not is_3x3:
+                return np.linalg.inv(a)
+            out[flagged] = np.linalg.inv(stack[flagged])
+        return out.reshape(a.shape)
+    inv = np.empty_like(a)
+    if not is_3x3:
+        inv[..., 0, 0] = a[..., 1, 1]
+        inv[..., 0, 1] = -a[..., 0, 1]
+        inv[..., 1, 0] = -a[..., 1, 0]
+        inv[..., 1, 1] = a[..., 0, 0]
+        det = _small_det(a)
+        if np.any(det == 0):
+            return np.linalg.inv(a)
+        inv /= det[..., None, None]
+        return inv
+    with np.errstate(over="ignore", invalid="ignore"):
+        inv[..., 0, 0] = a[..., 1, 1] * a[..., 2, 2] - a[..., 1, 2] * a[..., 2, 1]
+        inv[..., 1, 0] = a[..., 1, 2] * a[..., 2, 0] - a[..., 1, 0] * a[..., 2, 2]
+        inv[..., 2, 0] = a[..., 1, 0] * a[..., 2, 1] - a[..., 1, 1] * a[..., 2, 0]
+        inv[..., 0, 1] = a[..., 0, 2] * a[..., 2, 1] - a[..., 0, 1] * a[..., 2, 2]
+        inv[..., 1, 1] = a[..., 0, 0] * a[..., 2, 2] - a[..., 0, 2] * a[..., 2, 0]
+        inv[..., 2, 1] = a[..., 0, 1] * a[..., 2, 0] - a[..., 0, 0] * a[..., 2, 1]
+        inv[..., 0, 2] = a[..., 0, 1] * a[..., 1, 2] - a[..., 0, 2] * a[..., 1, 1]
+        inv[..., 1, 2] = a[..., 0, 2] * a[..., 1, 0] - a[..., 0, 0] * a[..., 1, 2]
+        inv[..., 2, 2] = a[..., 0, 0] * a[..., 1, 1] - a[..., 0, 1] * a[..., 1, 0]
+        det = _det_3x3(a)
+        flagged = _jacobians_needing_lapack(a, det)
+    if np.any(flagged):
+        np.divide(inv, det[..., None, None], out=inv, where=~flagged[..., None, None])
+        inv[flagged] = np.linalg.inv(a[flagged])
+    else:
+        inv /= det[..., None, None]
+    return inv
+
 
 def _monomial_exponents(ndim, max_degree):
     """Exponent tuples of the monomials in ``ndim`` variables, ordered by
@@ -142,7 +268,13 @@ class Element:
         # enj: Element, Nodes, PhysDim
         # Result: (Nel, n_gp, dim_ref, dim_phys)
         n_nodes = dnn_xi[0].shape[-1]
-        self.jacobian_matrix = np.einsum("gin,enj->egij", dnn_xi, vec_x[:, :n_nodes])
+        # tensordot (one matrix product), same values as
+        # np.einsum("gin,enj->egij", dnn_xi, vec_x[:, :n_nodes])
+        self.jacobian_matrix = np.ascontiguousarray(
+            np.tensordot(np.asarray(dnn_xi), vec_x[:, :n_nodes], axes=(2, 1)).transpose(
+                2, 0, 1, 3
+            )
+        )
 
         # Determinant calculation based on dimensions
         # Last two dims of jacobian_matrix are (dim_ref, dim_phys)
@@ -151,7 +283,10 @@ class Element:
 
         if d_ref == d_phys:
             # Standard square Jacobian (e.g., 2D element in 2D space)
-            self.detJ = np.abs(np.linalg.det(self.jacobian_matrix))
+            if d_ref in (2, 3):
+                self.detJ = np.abs(_small_det(self.jacobian_matrix))
+            else:
+                self.detJ = np.abs(np.linalg.det(self.jacobian_matrix))
 
         elif d_ref == 1:
             # 1D Element in 2D or 3D space (Line/Bar)
@@ -232,7 +367,7 @@ class Element:
 
         if J.shape[-2] == J.shape[-1]:
             # Square matrix: (e.g., 2D element in 2D space)
-            self.inv_jacobian_matrix = np.linalg.inv(J)
+            self.inv_jacobian_matrix = _small_inv(J)
         else:
             # Manifold case: (e.g., 2D shell in 3D space)
             JT = J.transpose(0, 1, 3, 2)
@@ -521,7 +656,7 @@ class Element2D(Element):
             # This makes the Jacobian square and invertible!
             self.jacobian_matrix = self.jacobian_matrix @ R_plane.transpose(0, 1, 3, 2)
 
-        self.inv_jacobian_matrix = np.linalg.inv(self.jacobian_matrix)
+        self.inv_jacobian_matrix = _small_inv(self.jacobian_matrix)
 
     def get_local_frame_from_jacobian(self, guide_x=None):
         """Compute a local orthonormal frame (x, y, z) for shells.
