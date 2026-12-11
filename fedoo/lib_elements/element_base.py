@@ -3,6 +3,8 @@ from itertools import product
 import numpy as np
 
 _KERNELS = []  # [small_det, small_inv] numba kernels, or [None, None]
+_JACOBIAN_3X3_REL_TOL = 1e-8
+_EMPTY_MASK = np.empty(0, dtype=bool)
 
 
 def _kernels():
@@ -37,18 +39,7 @@ def _as_stack(a):
     return np.ascontiguousarray(a).reshape(-1, a.shape[-1], a.shape[-1])
 
 
-def _small_det(a):
-    """Determinants of a stack of 2x2 or 3x3 matrices, in closed form.
-
-    Computed by the numba kernel when it applies, with identical results.
-    """
-    stack = _as_stack(a)
-    if stack is not None:
-        out = np.empty(stack.shape[0])
-        _kernels()[0](stack, out)
-        return out.reshape(a.shape[:-2])
-    if a.shape[-1] == 2:
-        return a[..., 0, 0] * a[..., 1, 1] - a[..., 0, 1] * a[..., 1, 0]
+def _det_3x3(a):
     return (
         a[..., 0, 0] * (a[..., 1, 1] * a[..., 2, 2] - a[..., 1, 2] * a[..., 2, 1])
         + a[..., 0, 1] * (a[..., 1, 2] * a[..., 2, 0] - a[..., 1, 0] * a[..., 2, 2])
@@ -56,26 +47,69 @@ def _small_det(a):
     )
 
 
+def _jacobians_needing_lapack(a, det):
+    # Compare against a bound on the determinant based on the row 1-norms.
+    # Unlike an absolute determinant threshold, this is insensitive to scale.
+    scale = np.prod(np.sum(np.abs(a), axis=-1), axis=-1)
+    tiny = np.finfo(np.result_type(scale.dtype, np.float32)).tiny
+    return (
+        ~np.isfinite(scale)
+        | ~np.isfinite(det)
+        | (scale < tiny)
+        | (np.abs(det) <= _JACOBIAN_3X3_REL_TOL * scale)
+    )
+
+
+def _small_det(a):
+    """Closed-form determinants, with a LAPACK fallback for suspect 3x3 matrices."""
+    is_3x3 = a.shape[-1] == 3
+    stack = _as_stack(a)
+    if stack is not None:
+        out = np.empty(len(stack))
+        flagged = np.empty(len(stack), dtype=bool) if is_3x3 else _EMPTY_MASK
+        if _kernels()[0](stack, out, flagged, _JACOBIAN_3X3_REL_TOL):
+            out[flagged] = np.linalg.det(stack[flagged])
+        return out.reshape(a.shape[:-2])
+    if not is_3x3:
+        return a[..., 0, 0] * a[..., 1, 1] - a[..., 0, 1] * a[..., 1, 0]
+    with np.errstate(over="ignore", invalid="ignore"):
+        det = np.asarray(_det_3x3(a))
+        flagged = _jacobians_needing_lapack(a, det)
+    if np.any(flagged):
+        det[flagged] = np.linalg.det(a[flagged])
+    return det[()]
+
+
 def _small_inv(a):
     """Inverses of a stack of square matrices: closed form (adjugate) for 2x2
-    and 3x3, numpy.linalg.inv otherwise or if a matrix is singular (which then
-    raises LinAlgError as before). The closed form is computed by the numba
-    kernel when it applies, with identical results."""
+    and 3x3, with a LAPACK fallback on suspect 3x3 matrices.
+
+    Singular matrices raise LinAlgError from numpy.linalg.inv.
+    """
     if a.shape[-1] not in (2, 3) or a.shape[-2] != a.shape[-1]:
         return np.linalg.inv(a)
+    is_3x3 = a.shape[-1] == 3
     stack = _as_stack(a)
     if stack is not None:
         out = np.empty_like(stack)
-        if not _kernels()[1](stack, out):
-            return np.linalg.inv(a)
+        flagged = np.empty(len(stack), dtype=bool) if is_3x3 else _EMPTY_MASK
+        if _kernels()[1](stack, out, flagged, _JACOBIAN_3X3_REL_TOL):
+            if not is_3x3:
+                return np.linalg.inv(a)
+            out[flagged] = np.linalg.inv(stack[flagged])
         return out.reshape(a.shape)
     inv = np.empty_like(a)
-    if a.shape[-1] == 2:
+    if not is_3x3:
         inv[..., 0, 0] = a[..., 1, 1]
         inv[..., 0, 1] = -a[..., 0, 1]
         inv[..., 1, 0] = -a[..., 1, 0]
         inv[..., 1, 1] = a[..., 0, 0]
-    else:
+        det = _small_det(a)
+        if np.any(det == 0):
+            return np.linalg.inv(a)
+        inv /= det[..., None, None]
+        return inv
+    with np.errstate(over="ignore", invalid="ignore"):
         inv[..., 0, 0] = a[..., 1, 1] * a[..., 2, 2] - a[..., 1, 2] * a[..., 2, 1]
         inv[..., 1, 0] = a[..., 1, 2] * a[..., 2, 0] - a[..., 1, 0] * a[..., 2, 2]
         inv[..., 2, 0] = a[..., 1, 0] * a[..., 2, 1] - a[..., 1, 1] * a[..., 2, 0]
@@ -85,10 +119,13 @@ def _small_inv(a):
         inv[..., 0, 2] = a[..., 0, 1] * a[..., 1, 2] - a[..., 0, 2] * a[..., 1, 1]
         inv[..., 1, 2] = a[..., 0, 2] * a[..., 1, 0] - a[..., 0, 0] * a[..., 1, 2]
         inv[..., 2, 2] = a[..., 0, 0] * a[..., 1, 1] - a[..., 0, 1] * a[..., 1, 0]
-    det = _small_det(a)
-    if not np.all(det != 0):
-        return np.linalg.inv(a)
-    inv /= det[..., None, None]
+        det = _det_3x3(a)
+        flagged = _jacobians_needing_lapack(a, det)
+    if np.any(flagged):
+        np.divide(inv, det[..., None, None], out=inv, where=~flagged[..., None, None])
+        inv[flagged] = np.linalg.inv(a[flagged])
+    else:
+        inv /= det[..., None, None]
     return inv
 
 

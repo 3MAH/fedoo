@@ -54,6 +54,8 @@ Known gaps and planned work, not yet in a release. An item moves to
   Numba to enable the kernels. The parallel kernels use
   `fedoo.get_config()["N_THREADS"]` (1 runs them serially). Assembly uses
   NumPy when Numba is unavailable.
+- Automatic Numba and standalone MUMPS thread counts use detected performance
+  cores on supported hybrid Windows and Intel Linux systems, as on Apple Silicon.
 
 ### Changed
 

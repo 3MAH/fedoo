@@ -99,8 +99,9 @@ class get_config:
         * 'USE_PANDAS': bool that define if the pandas library may be used
         * 'N_THREADS': int, number of threads of the simcoon batch calls (constitutive
           laws, objective rates, tangent conversions) and of the numba kernels of
-          the assembly. 0 (default) uses all the cores (the performance cores of an
-          Apple chip for numba), 1 runs them serially.
+          the assembly. With 0 (automatic), numba uses the detected physical
+          performance cores when available, subject to numba's thread limit.
+          Simcoon keeps its own automatic thread count. 1 runs both serially.
 
     To change a configuration option use fedoo.get_config()[option] = value
     To print the current configuration use: fedoo.show_config()

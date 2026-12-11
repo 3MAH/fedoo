@@ -1188,26 +1188,6 @@ def _comp_grad_disp_mean_dilatation(assembly, displacement):
     return grad_values
 
 
-# function to compute F tensor (required nl corate function used with simcoon)
-def _check_J(det_f):
-    """Reject degenerated trial kinematics (det F <= 0) as a recoverable error.
-
-    A Newton iterate that inverts elements must be treated as a FAILED step
-    (backtrack / time-step cut), never assembled: downstream, the polar
-    decomposition aborts and the assembled matrix fills with NaN (reported
-    by direct solvers as a spurious 'numerically singular').
-    """
-    min_det = det_f.min()
-    if not np.isfinite(min_det) or min_det <= 1e-12:
-        n_bad = int(np.count_nonzero(~(det_f > 1e-12)))
-        raise InvalidKinematicStateError(
-            f"trial state degenerates the kinematics: {n_bad} Gauss "
-            f"point(s) with det F <= 0 (min det F = {min_det:.3e}). "
-            "Treated as a failed Newton iterate."
-        )
-    return det_f
-
-
 def _identity_like(F1):
     """Identity tensors with the shape and order of F1 (3, 3, n_gp)."""
     F0 = np.empty_like(F1)
@@ -1216,10 +1196,18 @@ def _identity_like(F1):
 
 
 def _deformation_gradient(grad_values):
-    """F (3, 3, n_gp), Fortran ordered, and det F of the displacement gradient,
-    with the validity check of _check_J. det F is reused as J by the callers."""
+    """Return the Fortran-ordered deformation gradient F (3, 3, n_gp) and J = det F."""
     F1, J = _simcoon.deformation_gradient(grad_values)
-    return F1, _check_J(J)
+    # Check det F validity before accepting the trial state.
+    min_det = J.min()
+    if not np.isfinite(min_det) or min_det <= 1e-12:
+        n_bad = int(np.count_nonzero(~(J > 1e-12)))
+        raise InvalidKinematicStateError(
+            f"trial state degenerates the kinematics: {n_bad} Gauss "
+            f"point(s) with det F <= 0 (min det F = {min_det:.3e}). "
+            "Treated as a failed Newton iterate."
+        )
+    return F1, J
 
 
 def _comp_F(assembly, displacement):

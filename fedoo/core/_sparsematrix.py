@@ -1,4 +1,6 @@
+import os
 import sys
+from pathlib import Path
 
 import numpy as np
 from scipy import sparse
@@ -25,32 +27,114 @@ except ImportError:
     _gauss_sum_atb_jobs_numba = None
 
 
+_LINUX_SYSFS = Path("/sys")
+
+
 def _performance_cores():
-    """Number of performance cores of a hybrid Apple chip, None elsewhere.
-
-    The efficiency cores slow down short parallel regions (MUMPS, assembly
-    kernels), whose work is split before it starts: they are left out of the
-    default thread counts.
-    """
-    if sys.platform != "darwin":
-        return None
+    """Best-effort count of physical performance cores on a hybrid CPU."""
     try:
-        import ctypes
-        import ctypes.util
+        if sys.platform == "darwin":
+            import ctypes as c
+            from ctypes.util import find_library
 
-        libc = ctypes.CDLL(ctypes.util.find_library("c"))
-        value, size = ctypes.c_int(0), ctypes.c_size_t(ctypes.sizeof(ctypes.c_int))
-        if libc.sysctlbyname(
-            b"hw.perflevel0.physicalcpu",
-            ctypes.byref(value),
-            ctypes.byref(size),
-            None,
-            0,
-        ):
-            return None
-        return value.value if value.value > 0 else None
-    except Exception:
+            libc = c.CDLL(find_library("c"))
+            value, size = c.c_int(0), c.c_size_t(c.sizeof(c.c_int))
+            if libc.sysctlbyname(
+                b"hw.perflevel0.physicalcpu", c.byref(value), c.byref(size), None, 0
+            ):
+                return None
+            return value.value if value.value > 0 else None
+
+        if sys.platform == "win32":
+            import ctypes as c
+            from struct import Struct
+
+            kernel = c.WinDLL("kernel32")
+            # GetProcessAffinityMask represents a single processor group.
+            get_group_count = kernel.GetActiveProcessorGroupCount
+            get_group_count.restype = c.c_uint16
+            if get_group_count() != 1:
+                return None
+            get_process = kernel.GetCurrentProcess
+            get_process.restype = c.c_void_p
+            process = get_process()
+            get_mask = kernel.GetProcessAffinityMask
+            get_mask.argtypes = [c.c_void_p, c.POINTER(c.c_size_t), c.POINTER(c.c_size_t)]
+            allowed, system = c.c_size_t(), c.c_size_t()
+            if not get_mask(process, c.byref(allowed), c.byref(system)):
+                return None
+
+            get_sets = kernel.GetSystemCpuSetInformation
+            get_sets.argtypes = [
+                c.c_void_p,
+                c.c_uint32,
+                c.POINTER(c.c_uint32),
+                c.c_void_p,
+                c.c_uint32,
+            ]
+            size = c.c_uint32()
+            get_sets(None, 0, c.byref(size), process, 0)
+            if not size.value:
+                return None
+            data = c.create_string_buffer(size.value)
+            if not get_sets(data, size.value, c.byref(size), process, 0):
+                return None
+
+            records = data.raw[: size.value]
+            header = Struct("<II")  # Size and Type of SYSTEM_CPU_SET_INFORMATION
+            cpu_set = Struct("<IHBBBBBB")  # CpuSet fields through AllFlags
+            classes = {}
+            offset = 0
+            while offset + header.size <= len(records):
+                record_size, kind = header.unpack_from(records, offset)
+                if record_size < header.size or offset + record_size > len(records):
+                    return None
+                if kind == 0 and record_size >= header.size + cpu_set.size:
+                    _, group, logical, core, _, _, efficiency, flags = cpu_set.unpack_from(
+                        records, offset + header.size
+                    )
+                    if group == 0:
+                        cores = classes.setdefault(efficiency, set())
+                        # AllFlags bits 1 and 2 identify allocation to another process.
+                        if allowed.value & (1 << logical) and (flags & 0b110) != 0b010:
+                            cores.add(core)
+                offset += record_size
+            if len(classes) < 2:
+                return None
+            return len(classes[max(classes)]) or None
+
+        if sys.platform.startswith("linux"):
+            # Intel hybrid PMUs identify the two CPU classes on supported kernels.
+            pmus = _LINUX_SYSFS / "bus/event_source/devices"
+            performance = _linux_cpu_list(pmus / "cpu_core/cpus")
+            if not performance or not _linux_cpu_list(pmus / "cpu_atom/cpus"):
+                return None
+            remaining = performance & os.sched_getaffinity(0)
+            topology = _LINUX_SYSFS / "devices/system/cpu"
+            count = 0
+            while remaining:
+                cpu = remaining.pop()
+                siblings = _linux_cpu_list(
+                    topology / f"cpu{cpu}/topology/thread_siblings_list"
+                )
+                if cpu not in siblings:
+                    return None
+                remaining.difference_update(siblings)
+                count += 1
+            return count or None
+    except (AttributeError, OSError, ValueError):
+        # Older OS versions, containers and VMs may hide CPU topology.
         return None
+    return None
+
+
+def _linux_cpu_list(path):
+    cpus = set()
+    for field in path.read_text().strip().split(","):
+        if field:
+            first, _, last = field.partition("-")
+            cpus.update(range(int(first), int(last or first) + 1))
+    return cpus
 
 
 _DEFAULT_NUMBA_THREADS = None
@@ -58,7 +142,7 @@ _DEFAULT_NUMBA_THREADS = None
 
 def _set_numba_threads():
     """Number of threads of the numba kernels: fedoo's N_THREADS if set, else
-    the performance cores (hybrid Apple chips) or numba's default."""
+    the detected performance cores or numba's default."""
     global _DEFAULT_NUMBA_THREADS
     max_threads = _numba.config.NUMBA_NUM_THREADS
     if base.N_THREADS > 0:

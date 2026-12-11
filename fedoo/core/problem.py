@@ -1,10 +1,17 @@
 # base class
+from operator import index
+import warnings
+
 import numpy as np
 import scipy.sparse as sparse
 
 from fedoo.core.base import ProblemBase, AssemblyBase
 from fedoo.core._sparsematrix import _csr_matvec
 from fedoo.core.output import _ProblemOutput, _get_results
+
+
+_MIB = 1024**2
+_DEFAULT_REDUCTION_CACHE_MIB = 128
 
 
 def _same_sparse(a, b):
@@ -18,7 +25,23 @@ def _same_sparse(a, b):
     )
 
 
-def _reduction_operator(A, mat_cb):
+def _over_reduction_cache_budget(estimate, budget, mode):
+    if estimate <= budget:
+        return False
+    action = (
+        "Using the sparse constraint reduction."
+        if mode == "auto"
+        else "Building the cache because mode='on'. Use mode='off' to save memory."
+    )
+    warnings.warn(
+        f"Estimated constraint reduction cache build memory ({estimate / _MIB:.1f} MiB) "
+        f"exceeds the configured budget ({budget / _MIB:g} MiB). {action}",
+        stacklevel=4,
+    )
+    return mode == "auto"
+
+
+def _reduction_operator(A, mat_cb, *, budget=None, mode="auto"):
     """Operator of the reduction R = MatCB.T A MatCB on the values of A.
 
     For any matrix with the sparsity pattern of the CSR matrix ``A``,
@@ -26,16 +49,29 @@ def _reduction_operator(A, mat_cb):
     pattern of the product: no entry is dropped when values cancel.
     Each stored entry (k, l) of A contributes C[k, i] * C[l, j] to R[i, j],
     for the nonzeros C[k, i] and C[l, j] of rows k and l of C = MatCB.
+    In automatic mode, return None if the estimated build exceeds the budget.
     """
     m = mat_cb.shape[1]
+    # Allow for input-sized work arrays and the CSR copy of the constraints.
+    estimate = 40 * A.nnz + 32 * (A.shape[0] + m + 1 + mat_cb.nnz)
+    if budget is not None and mode == "auto":
+        if _over_reduction_cache_budget(estimate, budget, mode):
+            return None
+
     cb = mat_cb.tocsr()
     k = np.repeat(np.arange(A.shape[0]), np.diff(A.indptr))
     l = A.indices
-    row_nnz = np.diff(cb.indptr)
+    row_nnz = np.diff(cb.indptr.astype(np.int64, copy=False))
     nk, nl = row_nnz[k], row_nnz[l]
     n_pairs = nk * nl
+    n_contributions = int(n_pairs.sum())
+    # Allow for expanded COO indices and values, sorting and CSR conversion.
+    estimate += (128 + 2 * max(0, cb.dtype.itemsize - 8)) * n_contributions
+    if budget is not None and _over_reduction_cache_budget(estimate, budget, mode):
+        return None
+
     entry = np.repeat(np.arange(A.nnz), n_pairs)  # entry of A of each pair
-    t = np.arange(n_pairs.sum()) - np.repeat(np.cumsum(n_pairs) - n_pairs, n_pairs)
+    t = np.arange(n_contributions) - np.repeat(np.cumsum(n_pairs) - n_pairs, n_pairs)
     pos_i = cb.indptr[k[entry]] + t // nl[entry]
     pos_j = cb.indptr[l[entry]] + t % nl[entry]
     keys = cb.indices[pos_i].astype(np.int64) * m + cb.indices[pos_j]
@@ -102,6 +138,8 @@ class Problem(ProblemBase):
         self._dof_slave = np.array([])  # dof from dirichlet bc or mpc
         self._dof_free = np.array([])
         self._MFext = None
+        self._reduction_cache_mode = "auto"
+        self._reduction_cache_budget = _DEFAULT_REDUCTION_CACHE_MIB * _MIB
 
         # prepering output demand to export results
         self._problem_output = _ProblemOutput()
@@ -428,6 +466,30 @@ class Problem(ProblemBase):
     def get_A(self):
         return self.__A
 
+    def set_reduction_cache(
+        self, mode="auto", *, max_memory_mib=_DEFAULT_REDUCTION_CACHE_MIB
+    ):
+        """Set the policy and estimated build budget for the reduction cache.
+
+        In "auto" mode, above-budget builds fall back to the sparse product.
+        In "on" mode, they proceed with a warning. "off" skips the cache.
+        max_memory_mib is a nonnegative integer for the build estimate.
+        """
+        if mode not in ("auto", "off", "on"):
+            raise ValueError("mode must be 'auto', 'off', or 'on'")
+        if isinstance(max_memory_mib, (bool, np.bool_)):
+            raise TypeError("max_memory_mib must be an integer")
+        budget_mib = index(max_memory_mib)
+        if budget_mib < 0:
+            raise ValueError("max_memory_mib must be nonnegative")
+        budget = budget_mib * _MIB
+        if (mode, budget) != (self._reduction_cache_mode, self._reduction_cache_budget):
+            self._reduction_cache_mode = mode
+            self._reduction_cache_budget = budget
+            self._reduction = None
+            self._reduced_cache = None
+            self.invalidate_factorization()
+
     def _reduced_system_matrix(self):
         """Return MatCB.T A MatCB, the system matrix on the free dof.
 
@@ -451,7 +513,11 @@ class Problem(ProblemBase):
         its analysis. From the second time the same pattern of A and the same
         MatCB are seen, R.data = op @ A.data on the structural pattern instead.
         """
-        if not (sparse.issparse(A) and A.format == "csr") or mat_cb.shape[1] == 0:
+        if (
+            self._reduction_cache_mode == "off"
+            or not (sparse.issparse(A) and A.format == "csr")
+            or mat_cb.shape[1] == 0
+        ):
             return mat_cb.T @ A @ mat_cb
         red = getattr(self, "_reduction", None)
         same = (
@@ -470,7 +536,19 @@ class Problem(ProblemBase):
             }
             return mat_cb.T @ A @ mat_cb
         if red["op"] is None:
-            red["op"], red["indices"], red["indptr"] = _reduction_operator(A, mat_cb)
+            operator = _reduction_operator(
+                A,
+                mat_cb,
+                budget=self._reduction_cache_budget,
+                mode=self._reduction_cache_mode,
+            )
+            if operator is None:
+                # Remember the fallback until A's pattern or the constraints change.
+                red["op"] = False
+            else:
+                red["op"], red["indices"], red["indptr"] = operator
+        if red["op"] is False:
+            return mat_cb.T @ A @ mat_cb
         m = mat_cb.shape[1]
         return type(A)(
             (_csr_matvec(red["op"], A.data), red["indices"], red["indptr"]),

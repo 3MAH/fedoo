@@ -77,6 +77,13 @@ You can also install optional groups individually:
 When it is present (``pip install numba`` or ``conda install -c conda-forge
 numba``), the assembly uses compiled kernels instead of numpy, on the number
 of threads given by ``fedoo.get_config()["N_THREADS"]``.
+With the default value of ``0``, fedoo uses the physical performance-core
+count if it can detect it on Apple Silicon, hybrid Windows systems, or
+Intel hybrid systems with the corresponding Linux topology files. Otherwise
+assembly uses Numba's default thread count. A positive ``N_THREADS`` overrides
+this policy, up to Numba's configured thread limit. This setting controls
+the number of workers. The OS still decides where they run. Simcoon retains
+its own automatic setting when ``N_THREADS`` is zero.
 
 
 Sparse solvers
@@ -116,10 +123,12 @@ in that order. If none are available, it uses SciPy's sparse direct solver.
 
         $ conda install -c conda-forge "libblas=*=*accelerate" python-mumps
 
-    fedoo runs MUMPS on at most 8 threads (performance cores only on Apple
-    chips) unless ``OMP_NUM_THREADS`` is set, and sets ``KMP_BLOCKTIME=1``
-    at import on macOS when pypardiso is absent. Define either variable before
-    importing fedoo to override.
+    By default, fedoo uses up to 8 threads for standalone MUMPS, limited
+    further by the detected performance-core count on supported systems.
+    To tune performance, set ``OMP_NUM_THREADS`` before starting Python.
+
+    On macOS, if ``pypardiso`` is absent, fedoo defaults ``KMP_BLOCKTIME`` to
+    ``1``. You can override it before starting Python.
 
     On Linux and Windows x86_64 (Intel or AMD), prefer the MKL variant,
     with pypardiso, which then shares the same MKL::

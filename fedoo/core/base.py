@@ -581,7 +581,7 @@ class ProblemBase:
               (python-mumps must be installed). This is the recommended direct
               solver on arm64 platforms where pypardiso is not available.
               Unless ``OMP_NUM_THREADS`` is set, fedoo gives MUMPS at most
-              8 threads, and at most the performance cores on Apple chips.
+              8 threads, limited further by the detected performance-core count.
               Its analysis (ordering, symbolic factorization) is reused
               across the solves of a problem while the sparsity pattern of
               the matrix does not change.

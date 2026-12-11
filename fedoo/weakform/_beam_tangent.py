@@ -25,7 +25,7 @@ def _skew(v):
 
 
 def _log_derivative(v):
-    """Inverse left Jacobian of SO(3) (simcoon ``dexp_inv``, numpy fallback)."""
+    """Compute the inverse left Jacobian of SO(3) using Simcoon's ``dexp_inv``."""
     return _simcoon.dexp_inv(v)
 
 

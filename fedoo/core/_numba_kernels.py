@@ -189,39 +189,58 @@ def elementary_operator_values(inv_jac, dshape, shape, perm, n_gp, n_nodes, out)
             out[1 + i, p] = s
 
 
-@njit(parallel=True, cache=True)
-def small_det(a, out):
-    """out[k] = det(a[k]) for a (n, d, d) array, d = 2 or 3, in closed form.
+_FLOAT64_TINY = np.finfo(np.float64).tiny
 
-    Same operations, in the same order, as the numpy closed form of
-    fedoo.lib_elements.element_base._small_det: the results are identical.
-    """
+
+@njit(inline="always")
+def _jacobian_needs_lapack(det, a, b, c, d, e, f, g, h, i, rel_tol):
+    scale = (
+        (abs(a) + abs(b) + abs(c))
+        * (abs(d) + abs(e) + abs(f))
+        * (abs(g) + abs(h) + abs(i))
+    )
+    return (
+        not np.isfinite(scale)
+        or not np.isfinite(det)
+        or scale < _FLOAT64_TINY
+        or abs(det) <= rel_tol * scale
+    )
+
+
+@njit(parallel=True, cache=True)
+def small_det(a, out, flagged, rel_tol):
+    """Compute closed-form determinants and count the 3x3 LAPACK fallbacks."""
+    count = 0
     if a.shape[1] == 2:
         for k in prange(a.shape[0]):
             out[k] = a[k, 0, 0] * a[k, 1, 1] - a[k, 0, 1] * a[k, 1, 0]
     else:
         for k in prange(a.shape[0]):
-            out[k] = (
-                a[k, 0, 0] * (a[k, 1, 1] * a[k, 2, 2] - a[k, 1, 2] * a[k, 2, 1])
-                + a[k, 0, 1] * (a[k, 1, 2] * a[k, 2, 0] - a[k, 1, 0] * a[k, 2, 2])
-                + a[k, 0, 2] * (a[k, 1, 0] * a[k, 2, 1] - a[k, 1, 1] * a[k, 2, 0])
+            a0, a1, a2 = a[k, 0]
+            b0, b1, b2 = a[k, 1]
+            c0, c1, c2 = a[k, 2]
+            det = (
+                a0 * (b1 * c2 - b2 * c1)
+                + a1 * (b2 * c0 - b0 * c2)
+                + a2 * (b0 * c1 - b1 * c0)
             )
+            bad = _jacobian_needs_lapack(det, a0, a1, a2, b0, b1, b2, c0, c1, c2, rel_tol)
+            flagged[k] = bad
+            count += int(bad)
+            out[k] = det
+    return count
 
 
 @njit(parallel=True, cache=True)
-def small_inv(a, out):
-    """out[k] = inv(a[k]) for a (n, d, d) array, d = 2 or 3, by the adjugate.
-
-    Same operations as the numpy closed form of _small_inv (identical
-    results). Returns False if a determinant is zero (out is then partial).
-    """
+def small_inv(a, out, flagged, rel_tol):
+    """Compute adjugate inverses and count skipped entries for LAPACK."""
     n = a.shape[0]
-    singular = 0
+    count = 0
     if a.shape[1] == 2:
         for k in prange(n):
             d = a[k, 0, 0] * a[k, 1, 1] - a[k, 0, 1] * a[k, 1, 0]
             if d == 0.0:
-                singular += 1
+                count += 1
                 continue
             out[k, 0, 0] = a[k, 1, 1] / d
             out[k, 0, 1] = -a[k, 0, 1] / d
@@ -229,20 +248,25 @@ def small_inv(a, out):
             out[k, 1, 1] = a[k, 0, 0] / d
     else:
         for k in prange(n):
-            c00 = a[k, 1, 1] * a[k, 2, 2] - a[k, 1, 2] * a[k, 2, 1]
-            c10 = a[k, 1, 2] * a[k, 2, 0] - a[k, 1, 0] * a[k, 2, 2]
-            c20 = a[k, 1, 0] * a[k, 2, 1] - a[k, 1, 1] * a[k, 2, 0]
-            d = a[k, 0, 0] * c00 + a[k, 0, 1] * c10 + a[k, 0, 2] * c20
-            if d == 0.0:
-                singular += 1
+            a0, a1, a2 = a[k, 0]
+            b0, b1, b2 = a[k, 1]
+            c0, c1, c2 = a[k, 2]
+            c00 = b1 * c2 - b2 * c1
+            c10 = b2 * c0 - b0 * c2
+            c20 = b0 * c1 - b1 * c0
+            d = a0 * c00 + a1 * c10 + a2 * c20
+            bad = _jacobian_needs_lapack(d, a0, a1, a2, b0, b1, b2, c0, c1, c2, rel_tol)
+            flagged[k] = bad
+            count += int(bad)
+            if bad:
                 continue
             out[k, 0, 0] = c00 / d
             out[k, 1, 0] = c10 / d
             out[k, 2, 0] = c20 / d
-            out[k, 0, 1] = (a[k, 0, 2] * a[k, 2, 1] - a[k, 0, 1] * a[k, 2, 2]) / d
-            out[k, 1, 1] = (a[k, 0, 0] * a[k, 2, 2] - a[k, 0, 2] * a[k, 2, 0]) / d
-            out[k, 2, 1] = (a[k, 0, 1] * a[k, 2, 0] - a[k, 0, 0] * a[k, 2, 1]) / d
-            out[k, 0, 2] = (a[k, 0, 1] * a[k, 1, 2] - a[k, 0, 2] * a[k, 1, 1]) / d
-            out[k, 1, 2] = (a[k, 0, 2] * a[k, 1, 0] - a[k, 0, 0] * a[k, 1, 2]) / d
-            out[k, 2, 2] = (a[k, 0, 0] * a[k, 1, 1] - a[k, 0, 1] * a[k, 1, 0]) / d
-    return singular == 0
+            out[k, 0, 1] = (a2 * c1 - a1 * c2) / d
+            out[k, 1, 1] = (a0 * c2 - a2 * c0) / d
+            out[k, 2, 1] = (a1 * c0 - a0 * c1) / d
+            out[k, 0, 2] = (a1 * b2 - a2 * b1) / d
+            out[k, 1, 2] = (a2 * b0 - a0 * b2) / d
+            out[k, 2, 2] = (a0 * b1 - a1 * b0) / d
+    return count

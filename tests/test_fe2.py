@@ -62,16 +62,21 @@ def _micro_assembly(material):
     return fd.Assembly.create(weakform, mesh)
 
 
-def _solve_bar(law, history):
-    """Solve a clamped block under a transverse displacement history."""
-    mesh = fd.mesh.box_mesh(nx=2, ny=2, nz=2)
+def _solve_tetrahedron(law, history):
+    """Solve a clamped tetrahedron under a transverse displacement history."""
+    nodes = np.array(
+        [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]
+    )
+    mesh = fd.Mesh(nodes, np.array([[0, 1, 2, 3]]), "tet4")
     weakform = fd.weakform.StressEquilibrium(law, nlgeom=False)
-    assembly = fd.Assembly.create(weakform, mesh)
+    # Linear tetrahedra have constant strain, so one Gauss point is exact.
+    assembly = fd.Assembly.create(weakform, mesh, n_elm_gp=1)
     problem = fd.problem.NonLinear(assembly)
     problem.set_nr_criterion("Displacement", max_subiter=50)
     problem.bc.add("Dirichlet", mesh.find_nodes("X", 0), "Disp", 0)
     tip = mesh.find_nodes("X", 1)
     previous, condition = 0.0, None
+    states = []
     for target in history:
         if condition is not None:
             problem.bc.remove(condition)
@@ -80,11 +85,14 @@ def _solve_bar(law, history):
         )
         problem.nlsolve(dt=1.0, tmax=1, update_dt=False, tol_nr=1e-7, print_info=0)
         previous = target
-    return (
-        np.array(problem.get_disp()),
-        assembly.sv["Stress"].asarray().copy(),
-        np.sum(problem.get_ext_forces("DispY")[tip]),
-    )
+        states.append(
+            (
+                problem.get_disp().copy(),
+                assembly.sv["Stress"].asarray().copy(),
+                np.sum(problem.get_ext_forces("DispY")[tip]),
+            )
+        )
+    return states
 
 
 def test_fe2_with_homogeneous_cell_matches_single_scale():
@@ -92,18 +100,21 @@ def test_fe2_with_homogeneous_cell_matches_single_scale():
     history = [0.02, -0.005]
     fd.ModelingSpace("3D")
     material = fd.constitutivelaw.ElasticIsotrop(1e5, 0.3)
-    disp_ref, stress_ref, force_ref = _solve_bar(material, history)
+    reference = _solve_tetrahedron(material, history)
     fd.Assembly.delete_memory()
     fd.ModelingSpace("3D")
     fe2 = fd.constitutivelaw.FE2(
         _micro_assembly(fd.constitutivelaw.ElasticIsotrop(1e5, 0.3)),
         micro_nr_options={"tol": 1e-8},
     )
-    disp, stress, force = _solve_bar(fe2, history)
+    states = _solve_tetrahedron(fe2, history)
 
-    np.testing.assert_allclose(disp, disp_ref, atol=1e-9 * abs(disp_ref).max())
-    np.testing.assert_allclose(stress, stress_ref, atol=1e-8 * abs(stress_ref).max())
-    assert force == pytest.approx(force_ref, rel=1e-8)
+    for (disp, stress, force), (disp_ref, stress_ref, force_ref) in zip(
+        states, reference, strict=True
+    ):
+        np.testing.assert_allclose(disp, disp_ref, atol=1e-9 * abs(disp_ref).max())
+        np.testing.assert_allclose(stress, stress_ref, atol=1e-8 * abs(stress_ref).max())
+        assert force == pytest.approx(force_ref, rel=1e-8)
 
 
 def test_fe2_elastoplastic_cell_tangent_and_unloading():

@@ -387,6 +387,48 @@ def test_reduced_matrix_pattern_is_fixed():
     assert np.array_equal(patterns[1][1], patterns[2][1])
 
 
+def test_reduction_cache_budget_and_user_override(monkeypatch):
+    from fedoo.core import problem
+
+    n = 128
+    A = sp.eye(n + 1, format="csr")
+    C = sp.vstack([sp.eye(n), sp.csr_matrix(np.full((1, n), 1 / n))], format="csc")
+    pb = _build_plate_problem()
+    pb._MatCB = C
+    pb.set_reduction_cache("auto", max_memory_mib=1)
+    pb.set_A(A)
+    np.testing.assert_allclose(pb._reduced_system_matrix().toarray(), (C.T @ A @ C).toarray())
+    pb.set_A(2 * A)
+    with pytest.warns(UserWarning, match="Using the sparse constraint reduction"):
+        R = pb._reduced_system_matrix()
+    np.testing.assert_allclose(R.toarray(), (C.T @ (2 * A) @ C).toarray())
+
+    def unexpected_build(*args, **kwargs):
+        pytest.fail("The reduction cache should not be built")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(problem, "_reduction_operator", unexpected_build)
+        pb.set_A(3 * A)
+        np.testing.assert_allclose(
+            pb._reduced_system_matrix().toarray(), (C.T @ (3 * A) @ C).toarray()
+        )
+        pb.set_reduction_cache("off")
+        for matrix in (A, 2 * A):
+            pb.set_A(matrix)
+            np.testing.assert_allclose(
+                pb._reduced_system_matrix().toarray(), (C.T @ matrix @ C).toarray()
+            )
+
+    pb.set_reduction_cache("on", max_memory_mib=1)
+    pb.set_A(A)
+    pb._reduced_system_matrix()
+    pb.set_A(2 * A)
+    with pytest.warns(UserWarning, match="Building the cache"):
+        R = pb._reduced_system_matrix()
+    assert sp.issparse(pb._reduction["op"])
+    np.testing.assert_allclose(R.toarray(), (C.T @ (2 * A) @ C).toarray())
+
+
 def test_set_solver_symmetric_option_and_factor_reuse():
     """The direct solver and its reuse context share the symmetry choice."""
     pb = _build_plate_problem()
