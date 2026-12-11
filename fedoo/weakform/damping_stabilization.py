@@ -134,6 +134,11 @@ class ArtificialDamping(WeakFormBase):
             if "_DeltaDisp" not in assembly.sv:
                 return
             delta_u = assembly.sv["_DeltaDisp"]
+            # A new nlsolve starts with no converged increment since the last
+            # reset: nothing to adapt yet.
+            if np.isscalar(delta_u):
+                assembly.sv["_DeltaDisp"] = 0
+                return
 
             # 3. Calculate Incremental External Work (dW_ext = du * F_ext)
             f_ext = pb.get_ext_forces(include_mpc=False).ravel()
