@@ -7,6 +7,7 @@ if _sys.platform == "darwin" and _importlib_util.find_spec("pypardiso") is None:
     # spares MUMPS the wake-ups. Not with pypardiso, whose MKL reads it too.
     _os.environ.setdefault("KMP_BLOCKTIME", "1")
 
+
 def _require_simcoon():
     """Refuse a simcoon older than 2.7, whose ``Lt_convert`` lacks the Kirchhoff keys."""
     import numpy as np

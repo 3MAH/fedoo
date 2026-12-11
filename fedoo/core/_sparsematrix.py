@@ -59,7 +59,11 @@ def _performance_cores():
             get_process.restype = c.c_void_p
             process = get_process()
             get_mask = kernel.GetProcessAffinityMask
-            get_mask.argtypes = [c.c_void_p, c.POINTER(c.c_size_t), c.POINTER(c.c_size_t)]
+            get_mask.argtypes = [
+                c.c_void_p,
+                c.POINTER(c.c_size_t),
+                c.POINTER(c.c_size_t),
+            ]
             allowed, system = c.c_size_t(), c.c_size_t()
             if not get_mask(process, c.byref(allowed), c.byref(system)):
                 return None
@@ -90,8 +94,8 @@ def _performance_cores():
                 if record_size < header.size or offset + record_size > len(records):
                     return None
                 if kind == 0 and record_size >= header.size + cpu_set.size:
-                    _, group, logical, core, _, _, efficiency, flags = cpu_set.unpack_from(
-                        records, offset + header.size
+                    _, group, logical, core, _, _, efficiency, flags = (
+                        cpu_set.unpack_from(records, offset + header.size)
                     )
                     if group == 0:
                         cores = classes.setdefault(efficiency, set())

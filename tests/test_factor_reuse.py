@@ -397,7 +397,9 @@ def test_reduction_cache_budget_and_user_override(monkeypatch):
     pb._MatCB = C
     pb.set_reduction_cache("auto", max_memory_mib=1)
     pb.set_A(A)
-    np.testing.assert_allclose(pb._reduced_system_matrix().toarray(), (C.T @ A @ C).toarray())
+    np.testing.assert_allclose(
+        pb._reduced_system_matrix().toarray(), (C.T @ A @ C).toarray()
+    )
     pb.set_A(2 * A)
     with pytest.warns(UserWarning, match="Using the sparse constraint reduction"):
         R = pb._reduced_system_matrix()

@@ -7,7 +7,9 @@ from fedoo.lib_elements.element_list import get_element
 
 
 @pytest.mark.parametrize("use_numba", [False, True], ids=["numpy", "numba"])
-def test_3x3_jacobian_guard_uses_lapack_only_for_flagged_matrices(monkeypatch, use_numba):
+def test_3x3_jacobian_guard_uses_lapack_only_for_flagged_matrices(
+    monkeypatch, use_numba
+):
     if use_numba:
         pytest.importorskip("numba")
     else:

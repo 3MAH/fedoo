@@ -113,7 +113,9 @@ def test_fe2_with_homogeneous_cell_matches_single_scale():
         states, reference, strict=True
     ):
         np.testing.assert_allclose(disp, disp_ref, atol=1e-9 * abs(disp_ref).max())
-        np.testing.assert_allclose(stress, stress_ref, atol=1e-8 * abs(stress_ref).max())
+        np.testing.assert_allclose(
+            stress, stress_ref, atol=1e-8 * abs(stress_ref).max()
+        )
         assert force == pytest.approx(force_ref, rel=1e-8)
 
 

@@ -224,7 +224,9 @@ def small_det(a, out, flagged, rel_tol):
                 + a1 * (b2 * c0 - b0 * c2)
                 + a2 * (b0 * c1 - b1 * c0)
             )
-            bad = _jacobian_needs_lapack(det, a0, a1, a2, b0, b1, b2, c0, c1, c2, rel_tol)
+            bad = _jacobian_needs_lapack(
+                det, a0, a1, a2, b0, b1, b2, c0, c1, c2, rel_tol
+            )
             flagged[k] = bad
             count += int(bad)
             out[k] = det
