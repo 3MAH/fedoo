@@ -1,12 +1,13 @@
 .DS_Store
 __pycache__/
 *.pyc
-CLAUDE.md
 
-# Claude Code: agents/ and skills/ are versioned; local settings and runtime state are not
+# AI agents: shared skills live in .agents/skills (versioned). In .claude/, only the
+# skills symlink and the Claude-specific subagents are versioned; local settings are not.
+# No trailing slash on .claude/skills: git sees a symlink as a file.
 .claude/*
+!.claude/skills
 !.claude/agents/
-!.claude/skills/
 
 # Example outputs
 examples/**/results/

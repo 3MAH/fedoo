@@ -278,9 +278,8 @@ make -C docs html                                            # full build, runs 
   `pyvista.ext.viewer_directive` and `sphinx_design`; the theme is
   `sphinx_rtd_theme` with `toc_object_entries = False` and
   `add_module_names = False` (write `fd.Assembly`, not `fedoo.core.assembly.Assembly`, in prose).
-- `.claude/` is git-ignored in this repository: this skill is local to the
-  clone; copy it by hand to another clone. A skill created during a session is
-  only discovered at the next session start.
-- Never commit, push or open a PR: the user handles the git workflow (a
-  pre-commit style hook in `.claude/settings.local.json` blocks those
-  commands).
+- Skills are versioned in `.agents/skills/` (`.claude/skills` is a symlink to
+  it). A skill created during a session is only discovered at the next session
+  start.
+- Never commit, push or open a PR: the user handles the git workflow (Claude
+  Code also blocks those commands in `.claude/settings.local.json`).
