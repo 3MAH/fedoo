@@ -2,34 +2,50 @@ from fedoo.core.diffop import DiffOp
 
 
 class ModelingSpace:
+    """Define the coordinates and unknown fields of a weak formulation.
+
+    A modeling space selects the spatial dimension and, for mechanics, the
+    kinematic or stress assumption. It registers scalar unknowns by name and
+    can group them into named vectors, such as displacement. Use
+    :meth:`variable` and :meth:`derivative` to build symbolic expressions for
+    the registered unknowns.
+
+    Parameters
+    ----------
+    dimension : {"3D", "2D", "2Dplane", "2Dstress", "2Daxi"}
+        ``"3D"`` uses ``X``, ``Y``, and ``Z``. The planar spaces use ``X``
+        and ``Y``. ``"2D"`` is an alias for ``"2Dplane"`` (plane strain),
+        and ``"2Dstress"`` selects plane stress. ``"2Daxi"`` uses ``X``
+        for the radial coordinate and ``Y`` for the axial coordinate.
+    name : str, default="Main"
+        Registry name. Creating a space with the same name replaces the
+        registry entry.
+
+    Notes
+    -----
+    A newly created space becomes active. Weak forms use the active space at
+    construction unless a space is passed explicitly. Retrieve a named space
+    with ``ModelingSpace[name]`` and switch the active space with
+    :meth:`make_active` or :meth:`set_active`.
+
+    Examples
+    --------
+    Create a plane-stress space and define a scalar unknown and its derivative.
+
+    >>> import fedoo as fd
+    >>> space = fd.ModelingSpace("2Dstress", name="plate")
+    >>> space.new_variable("U")
+    >>> u = space.variable("U")
+    >>> du_dx = space.derivative("U", "X")
+    >>> fd.ModelingSpace["plate"].ndim
+    2
+    """
+
     # __ModelingSpace = {"Main"}
     _active = None
     __dic = {}  # dic containing all the modeling spaces
 
     def __init__(self, dimension, name="Main"):
-        """
-        Space in which are defined the coordinates and variables (ie functions over coordinates).
-        A modeling space is required to be able to define weak equations.
-
-        Parameters
-        ----------
-        dimension: str in ['2D', '3D', '2Dplane' or '2Dstress']
-            Type of modeling space.
-            * '2D' or '2Dplane': general 2D problems, with default coordinates 'X' and 'Y' and plane strain assumption
-            * '3D' for 3D problems with default coordinates 'X', 'Y' and 'Z'
-            * '2Dstress': same as '2D' but using plane stress assumption for mechanical problems
-            * '2Daxi': same as '2D' but using axisymmetric assumption for mechanical problems
-        name: str, default = 'Main'
-            The name of the modeling space
-
-        Example
-        --------
-        Create a new empty 2D modeling space with plane stress assumption
-        >>> import fedoo as fd
-        >>> fd.ModelingSpace('2Dstress')
-        >>> print(fd.ModelingSpace['Main'].ndim)
-        """
-
         assert isinstance(
             dimension, str
         ), "The dimension value must be a string: '2D', '3D', '2Dplane' or '2Dstress'."
@@ -76,12 +92,7 @@ class ModelingSpace:
         return cls.__dic[item]
 
     def get_dimension(self):
-        """
-        Return an str that define the dimension of the ModelingSpace:
-        * '2Dplane': general 2D problems, with default coordinates 'X' and 'Y' and plane strain assumption.
-        * '3D' for 3D problems with default coordinates 'X', 'Y' and 'Z'.
-        * '2Dstress': same as '2D' but using plane stress assumption for mechanical problems.
-        """
+        """Return the normalized space type (``3D``, ``2Dplane``, ``2Dstress``, or ``2Daxi``)."""
         return self._dimension
 
     @property
@@ -95,10 +106,7 @@ class ModelingSpace:
 
     @staticmethod
     def set_active(name):
-        """
-        Static method.
-        Define the active ModelingSpace from its name.
-        """
+        """Set the active modeling space by name or by passing the space itself."""
         if isinstance(name, ModelingSpace):
             ModelingSpace._active = name
         elif name in ModelingSpace.__dic:
@@ -153,7 +161,7 @@ class ModelingSpace:
         return list(self._coordinate.keys())[list(self._variable.values()).index(rank)]
 
     def list_coordinates(self):
-        """return a list containing all the coordinates name"""
+        """Return a view of the registered coordinate names."""
         return self._coordinate.keys()
 
     @property
@@ -165,7 +173,7 @@ class ModelingSpace:
     # Methods related to Varibale
     # ===================================================
     def new_variable(self, name):
-        """Create a new variable with the given name."""
+        """Register a scalar unknown by name and assign it a zero-based rank."""
         assert isinstance(name, str), "The variable must be a string"
         assert name[:2] != "__", "Names of variable should not begin by '__'"
 
@@ -199,19 +207,20 @@ class ModelingSpace:
         return list(self._variable.keys())[list(self._variable.values()).index(rank)]
 
     def new_vector(self, name, list_variables):
-        """
-        Define a vector name from a list Of Variables. 3 variables are required in 3D and 2 variables in 2D.
-        In listOfVariales, the first variable is assumed to be associated to the coordinate 'X', the second to 'Y', and the third to 'Z'
+        """Group existing scalar unknowns into a named vector.
+
+        Pass the component names in their intended order. For a spatial
+        vector, use ``X``, ``Y`` and, in 3D, ``Z`` component order.
         """
         self._vector[name] = list_variables
         self._rank_vector[name] = [self.variable_rank(var) for var in list_variables]
 
     def get_vector(self, name):
-        """Return the vector (list of ndim variable ranks) associated with the given name."""
+        """Return the component names of the given vector."""
         return self._vector[name]
 
     def get_rank_vector(self, name):
-        """Return the vector (list of ndim variable ranks) associated with the given name."""
+        """Return the component ranks of the given vector."""
         return self._rank_vector[name]
 
     @property
@@ -220,15 +229,37 @@ class ModelingSpace:
         return self._nvar
 
     def list_variables(self):
-        """return a list containing all the variables name"""
+        """Return a view of the registered variable names, including aliases."""
         return self._variable.keys()
 
     def list_vectors(self):
-        """return a list containing all the vectors name"""
+        """Return a view of the registered vector names."""
         return self._vector.keys()
 
     def derivative(self, u, x=0, ordre=1, decentrement=0, vir=0):
-        """Return a simple DiffOp containing only a derivative."""
+        """Create a symbolic derivative of a registered unknown.
+
+        Parameters
+        ----------
+        u : str or int
+            Name or zero-based rank of the unknown.
+        x : str or int, default=0
+            Name or zero-based rank of the coordinate of differentiation.
+            The default selects ``X``.
+        ordre : int, default=1
+            Derivative order. Use :meth:`variable` for an undifferentiated
+            unknown.
+        decentrement : int, default=0
+            Stencil offset for finite differences.
+        vir : bool, default=False
+            Place the derivative on the test-function side if true. You can
+            also use :attr:`~fedoo.core.diffop.DiffOp.virtual` to swap sides.
+
+        Returns
+        -------
+        fedoo.core.diffop.DiffOp
+            Symbolic derivative used to build a weak form.
+        """
         if isinstance(u, str):
             u_rank = self.variable_rank(u)
         elif isinstance(u, int):
@@ -240,7 +271,11 @@ class ModelingSpace:
         return DiffOp(u_rank, x, ordre, decentrement, vir, u)
 
     def variable(self, u):
-        """Return a simple DiffOp containing only the given variable."""
+        """Return the undifferentiated unknown as a :class:`~fedoo.core.diffop.DiffOp`.
+
+        Pass the variable name or its zero-based rank. Use ``.virtual`` on
+        the result to obtain the corresponding test function.
+        """
         if isinstance(u, str):
             u_rank = self.variable_rank(u)
         elif isinstance(u, int):

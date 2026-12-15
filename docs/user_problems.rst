@@ -19,10 +19,11 @@ only when full control over the Fedoo constitutive lifecycle is required.
 Define a weak form from differential operators
 ------------------------------------------------
 
-A modeling space owns the unknown fields and creates their differential
-operators. The ``virtual`` property selects the test-function side of a weak
-term. Ordinary Python arithmetic combines these objects into a
-:class:`~fedoo.core.diffop.DiffOp` expression.
+A :class:`~fedoo.ModelingSpace` owns the unknown fields and creates
+:class:`~fedoo.core.diffop.DiffOp` expressions for their values and derivatives.
+Use :attr:`~fedoo.core.diffop.DiffOp.virtual` to obtain the corresponding
+test function or test derivative. Combine the trial and test expressions with
+ordinary Python arithmetic to build the weak form.
 
 The following example defines the weak form of the Poisson equation
 

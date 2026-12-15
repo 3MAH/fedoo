@@ -94,6 +94,46 @@ class _Derivative:  # derivative operator used in DiffOp
 
 
 class DiffOp:
+    """Symbolic expression for a field, its derivatives, or a weak form.
+
+    Construct field and derivative expressions with
+    :meth:`fedoo.ModelingSpace.variable` and
+    :meth:`fedoo.ModelingSpace.derivative`. Both methods initially produce
+    trial-side expressions by default. The :attr:`virtual` property changes
+    a trial expression into the corresponding test expression.
+
+    Use addition and subtraction to combine terms and multiply by a scalar
+    or a field of coefficients. To form a bilinear weak term, multiply a
+    test expression by a trial expression. A term with a test expression
+    alone, multiplied by a prescribed coefficient, contributes to the
+    assembled vector. Pass the resulting expression to :class:`fedoo.WeakForm`
+    or return it from a custom weak form. The assembly evaluates the
+    operators using the element interpolation and performs the integration.
+
+    Notes
+    -----
+    The low-level constructor accepts a variable rank, a coordinate rank
+    ``x``, and a derivative order ``ordre`` (zero for a field value).
+    ``decentrement`` selects a stencil offset for finite differences and
+    ``vir`` selects the test side when nonzero. ``u_name`` records the name
+    of the variable. In the alternate constructor form, ``u``, ``x``, and
+    ``ordre`` hold parallel lists of trial operators, test operators, and
+    coefficients, respectively.
+
+    Examples
+    --------
+    Form the weak equation for unit diffusion with a constant source.
+
+    >>> import fedoo as fd
+    >>> space = fd.ModelingSpace("2D")
+    >>> space.new_variable("U")
+    >>> u = space.variable("U")
+    >>> du_dx = space.derivative("U", "X")
+    >>> du_dy = space.derivative("U", "Y")
+    >>> equation = du_dx.virtual * du_dx + du_dy.virtual * du_dy - u.virtual
+    >>> weakform = fd.WeakForm(equation, space=space)
+    """
+
     # Set priority higher than NumPy's (usually 0.0 or 1.0)
     __array_priority__ = 100.0
 
@@ -313,5 +353,6 @@ class DiffOp:
     #                gg.reduction(**kwargs)
 
     @property
-    def virtual(self):  # retourne l'opérateur virtuel
+    def virtual(self):
+        """Return a new expression with the trial and test sides interchanged."""
         return DiffOp(self.op_vir, self.op, self.coef)

@@ -29,10 +29,10 @@ The first step is to import the fedoo library. Fedoo needs to be :doc:`installed
 Create the modeling space
 ___________________________
 
-In fedoo, most of objects are associated to a modeling space. The modeling space is a space in which the variables and coordinates are created. 
-Use ``'3D'`` for three-dimensional problems, ``'2Dplane'`` (or ``'2D'``)
-for plane strain, ``'2Dstress'`` for plane stress, and ``'2Daxi'`` for
-axisymmetric problems.
+A :class:`~fedoo.ModelingSpace` defines the coordinates and unknowns used by
+the weak formulation. Create it before defining the weak form. Use ``"3D"``
+for three-dimensional problems, ``"2Dplane"`` (or ``"2D"``) for plane strain,
+``"2Dstress"`` for plane stress, and ``"2Daxi"`` for axisymmetric problems.
 
 .. code-block:: python
 
