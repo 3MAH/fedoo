@@ -86,7 +86,9 @@ conda install -c conda-forge -c set3mah fedoo     # or with conda
 
 Python 3.10 or later. `pip install fedoo` gives a minimal installation;
 the [installation page](https://3mah.github.io/fedoo-docs/stable/install.html) lists the optional groups and
-the sparse solvers recommended on each platform.
+the sparse solvers recommended on each platform. On macOS and ARM, `fedoo[all]` includes
+python-mumps, which has no PyPI wheels: install it from conda-forge first
+(`conda install -c conda-forge python-mumps`), or pip will try to build it from source.
 
 Examples
 --------

@@ -42,6 +42,8 @@ ipc = [
 ]
 solver = [
     'pypardiso ; platform_system!="Darwin" and platform_machine!="arm64" and platform_machine!="aarch64"',
+    # No PyPI wheels on these platforms: pip builds it from source (C compiler and
+    # system MUMPS needed) unless python-mumps is already installed from conda-forge.
     'python-mumps ; platform_system=="Darwin" or platform_machine=="arm64" or platform_machine=="aarch64"',
 ]
 plot = [

@@ -3,8 +3,10 @@ __pycache__/
 *.pyc
 CLAUDE.md
 
-# Claude Code
-.claude/
+# Claude Code: agents/ and skills/ are versioned; local settings and runtime state are not
+.claude/*
+!.claude/agents/
+!.claude/skills/
 
 # Example outputs
 examples/**/results/

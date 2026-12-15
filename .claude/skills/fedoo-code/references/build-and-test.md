@@ -9,7 +9,7 @@ Verify before use: environments and paths move.
   **no env named `fedoo`**, that name is only the CI env from `environment.yml`).
 
 ```bash
-source /Users/ychemisky/miniconda3/etc/profile.d/conda.sh && conda activate 3mah
+source "$(conda info --base)/etc/profile.d/conda.sh" && conda activate 3mah
 export KMP_DUPLICATE_LIB_OK=TRUE          # duplicate OpenMP runtime on macOS
 export MPLBACKEND=Agg                     # never pop matplotlib windows on the user's screen
 python -c "import fedoo; print(fedoo.__file__)"   # must print the checkout (editable install)

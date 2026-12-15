@@ -86,8 +86,11 @@ in that order. If none are available, it uses SciPy's sparse direct solver.
     * `python-mumps <https://pypi.org/project/python-mumps/>`_
       standalone Python bindings for the MUMPS direct solver. Recommended
       on macOS and arm64 (ARM Linux), where pypardiso is not available
-      (``fedoo[solver]`` installs it there), and as a lighter alternative to
-      PETSc when only direct solving is needed.
+      (``fedoo[solver]`` and ``fedoo[all]`` install it there), and as a
+      lighter alternative to PETSc when only direct solving is needed.
+      PyPI has no wheels for these platforms, so pip builds it from source,
+      which needs a C compiler and a system MUMPS. Install it from
+      conda-forge first (see the note below): pip then uses that package.
 
     * `Petsc4Py <https://pypi.org/project/petsc4py/>`_
       mainly compatible with linux or macos including the MUMPS solver.
