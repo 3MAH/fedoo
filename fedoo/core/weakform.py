@@ -298,6 +298,18 @@ class WeakFormBase:
 # Class WeakForm to set weakform from a weak equation (DiffOp object)
 # =======================================================================
 class WeakForm(WeakFormBase):
+    """Define a weak form from a fixed symbolic expression.
+
+    Parameters
+    ----------
+    weak_equation : fedoo.core.diffop.DiffOp
+        Expression that the assembly integrates over the mesh.
+    name : str, optional
+        Registration name of the weak form.
+    space : fedoo.ModelingSpace or str, optional
+        Modeling space or its registered name. Defaults to the active space.
+    """
+
     def __init__(self, weak_equation, name="", space=None):
         WeakFormBase.__init__(self, name, space)
         self.weak_equation = weak_equation

@@ -16,10 +16,8 @@ WeakForm objects.
     :py:class:`Mesh <fedoo.Mesh>`, and is only introduced when creating the
     corresponding :py:class:`Assembly <fedoo.Assembly>`.
 
-The weakform library of Fedoo includes a few classical weak formulations. Each
-weak formulation is a class deriving from the WeakForm class. The
-developpement of new weak formulations can be made by copying and modifying an
-existing class.
+Fedoo provides built-in weak formulations for common problems, including
+mechanics and heat transfer.
 
 The WeakForm library contains the following classes:
 

@@ -16,6 +16,8 @@ point; derive directly from :class:`~fedoo.core.mechanical3d.Mechanical3D`
 only when full control over the Fedoo constitutive lifecycle is required.
 
 
+.. _define-custom-weak-form:
+
 Define a weak form from differential operators
 ------------------------------------------------
 
@@ -106,6 +108,20 @@ the new time step is used instead when the time step changed. See
 :ref:`sphx_glr_examples_custom_weak_forms_navier_stokes.py`
 (:download:`navier_stokes.py <../examples/custom_weak_forms/navier_stokes.py>`)
 for a complete nonlinear example.
+
+
+Weak-form API reference
+~~~~~~~~~~~~~~~~~~~~~~~
+
+.. autoclass:: fedoo.ModelingSpace
+   :members: get_dimension, ndim, is_axisymmetric, name, make_active, set_active, get_active, get_all, list_coordinates, new_variable, variable_alias, list_variables, new_vector, list_vectors, get_vector, get_rank_vector, variable, derivative
+
+.. autoclass:: fedoo.core.diffop.DiffOp
+   :members: virtual
+
+.. autoclass:: fedoo.WeakForm
+
+.. autoclass:: fedoo.core.weakform.WeakFormBase
 
 
 Define a mechanical constitutive law
@@ -481,3 +497,12 @@ tangent required to assemble the first global system. The implementations of
 :class:`fedoo.constitutivelaw.ElasticAnisotropic` and the pedagogical
 :class:`fedoo.constitutivelaw.ElastoPlasticity` provide useful references; the
 latter uses ``MechanicalUMAT`` for its lifecycle.
+
+
+API reference
+~~~~~~~~~~~~~
+
+.. autoclass:: fedoo.core.mechanical3d.MechanicalUMAT
+   :members: set_initial_statev
+
+.. autoclass:: fedoo.core.mechanical3d.Mechanical3D

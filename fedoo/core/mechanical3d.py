@@ -54,8 +54,10 @@ class Mechanical3D(ConstitutiveLaw):
         with the tangent of the stress conjugate to ``ln U``. Default ``False``:
         the law keeps the "log_r" rate update under ``nlgeom="TL"``.
 
-    Finite-strain constitutive convention
-    --------------------------------------
+    Notes
+    -----
+    **Finite-strain constitutive convention**
+
     Solid laws return true Cauchy stress in ``assembly.sv["Stress"]`` and an
     unnormalized corotational Kirchhoff tangent in
     ``assembly.sv["TangentMatrix"]``.  The latter relates the objective rate
@@ -63,8 +65,8 @@ class Mechanical3D(ConstitutiveLaw):
     stress-equilibrium weak form converts this box tangent to ``dS/dE`` for TL
     or to the spatial Lie tangent for UL.
 
-    Strain / stress 6-vector slot ordering
-    --------------------------------------
+    **Strain and stress slot ordering**
+
     Strains and stresses are stored as 6-vectors (Voigt-like) at every Gauss
     point. The slot interpretation depends on the active ``ModelingSpace``:
 
@@ -86,8 +88,8 @@ class Mechanical3D(ConstitutiveLaw):
     a constitutive law that relaxes σ_zz may have a nonzero ε_zz that
     is not reflected in slot 2.
 
-    Rationale for the 2Daxi mapping
-    -------------------------------
+    **Rationale for the 2Daxi mapping**
+
     In axisymmetric kinematics, γ_rθ = γ_θz = 0 by symmetry, so γ_rz is the
     only nonzero shear — exactly as γ_xy is the only nonzero shear in 2D
     plane strain / plane stress. Placing γ_rz in slot 3 keeps slot 3 = "the
@@ -97,15 +99,15 @@ class Mechanical3D(ConstitutiveLaw):
     Cartesian) is repurposed to carry ε_θθ; the physical ε_zz of 2Daxi
     lives in slot 1 because z is along the Y axis (z ≡ Y, r ≡ X).
 
-    Convention
-    ----------
+    **Coordinate convention**
+
     For a 2Daxi mesh, ``mesh.nodes[:, 0]`` is the radial coordinate r and
     ``mesh.nodes[:, 1]`` is the axial coordinate z. The symmetry axis is the
     Y axis in 2D; after ``axisymmetric_extrusion`` the symmetry axis becomes
     Z in the resulting 3D mesh.
 
-    Implication for orthotropic / anisotropic constitutive laws
-    -----------------------------------------------------------
+    **Implications for orthotropic and anisotropic laws**
+
     The 6×6 tangent matrix produced by a constitutive law is consumed by
     fedoo with the slot mapping above. For a law whose material directions
     are labelled (1, 2, 3): in 2Daxi, axis 1 is r, axis 2 is z, **axis 3 is
@@ -113,8 +115,8 @@ class Mechanical3D(ConstitutiveLaw):
     declare moduli with this convention in mind; otherwise the user-supplied
     "direction 3" stiffness will be silently applied to the hoop response.
 
-    Theory of axisymmetric kinematics
-    ---------------------------------
+    **Theory of axisymmetric kinematics**
+
     Label the reference configuration in cylindrical coordinates
     ``(R, Θ, Z)`` and the current configuration ``(r, θ, z)``. An
     axisymmetric motion *without twist* satisfies::
@@ -499,14 +501,14 @@ class MechanicalUMAT(Mechanical3D):
     ----------
     umat : callable, optional
         Material integration function. Its signature is the same as
-        :func:`simcoon.umat` after ``umat_name``::
+        ``simcoon.umat`` after ``umat_name``::
 
             umat(strain, dstrain, F0, F1, stress, DR, props,
                  statev_start, time, dtime, wm_start, temperature,
                  *, ndi, tangent_mode, start, corate)
 
         It must return ``(stress, statev, wm, tangent)``. Subclasses may omit
-        this argument and override :meth:`_call_umat`, as the Simcoon adapter
+        this argument and override ``_call_umat``, as the Simcoon adapter
         does.
         ``start`` is True only during initialization. ``corate`` is the
         weak form's objective-rate name as a string (e.g. "log_r", "log",
@@ -799,7 +801,7 @@ class MechanicalUMAT(Mechanical3D):
         assembly : Assembly
             Assembly that will own the initial state.
         label : str
-            Entry in :attr:`statev_label`.
+            Key in the material's ``statev_label`` mapping.
         value : scalar or array_like
             Uniform, component-wise, or Gauss-point initial values.
 
