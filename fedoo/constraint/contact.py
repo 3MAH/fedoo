@@ -812,7 +812,7 @@ class Contact(AssemblyBase):
         self.sv_start = dict(self.sv)
         self.update_contact = True
 
-    def set_start(self, problem):
+    def set_start(self, problem, *, compute="all"):
         # set_start should update the tangent matrix. Here the current state is kept
         # self.sv['contact_list'] = self.current.contact_search({}, True) #initialize contact state
         self.sv_start = dict(

@@ -9,6 +9,8 @@ import numpy as np
 class _NewmarkInertia(WeakFormBase):
     """Newmark inertia Weakform. Not intended to be used alone."""
 
+    tangent_depends_on_dt = True
+
     def __init__(self, wf, beta, gamma, name="", nlgeom=None, space=None):
         super().__init__(name, space)
         self.beta = beta
@@ -47,7 +49,7 @@ class _NewmarkInertia(WeakFormBase):
 
     def set_start(self, assembly, pb):
         # This updates the historic variables to the newly converged step t
-        dt = pb.dtime  # dt is the time step of the previous increment
+        dt = getattr(pb, "_dtime_prev", None) or pb.dtime
         # deferred import: fedoo.time.common imports weak forms
         from fedoo.time.common import increment_solved
 
@@ -276,6 +278,8 @@ class ImplicitDynamic2(WeakFormBase):
     Kept only for debug purpose. Should give exatly the same results.
     """
 
+    tangent_depends_on_dt = True
+
     def __init__(
         self,
         constitutivelaw,
@@ -352,7 +356,7 @@ class ImplicitDynamic2(WeakFormBase):
         self.stiffness_weakform.to_start(assembly, pb)
 
     def set_start(self, assembly, pb):
-        dt = pb.dtime
+        dt = getattr(pb, "_dtime_prev", None) or pb.dtime
         # deferred import: fedoo.time.common imports weak forms
         from fedoo.time.common import increment_solved
 

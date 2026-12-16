@@ -174,6 +174,13 @@ class AssemblyBase:
         """Iterate over the leaf assemblies contained in this object."""
         yield self
 
+    def iter_leaf_weakforms(self):
+        """Iterate over the leaf weak forms associated with this assembly."""
+        for assembly in self.iter_leaf():
+            weakform = getattr(assembly, "weakform", None)
+            if weakform is not None:
+                yield from weakform.iter_leaf()
+
     def get_global_matrix(self):
         """Get the last computed global matrix."""
         if self.global_matrix is None:
@@ -199,8 +206,11 @@ class AssemblyBase:
         self.global_matrix = None
         self.global_vector = None
 
-    def set_start(self, pb):
-        """Begin a new time iteration."""
+    def set_start(self, pb, *, compute="all"):
+        """Begin an increment and optionally assemble the requested matrix or vector.
+
+        Assembly types with their own startup requirements may ignore ``compute``.
+        """
         pass
 
     def to_start(self, pb):

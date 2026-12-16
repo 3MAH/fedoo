@@ -80,17 +80,6 @@ def test_weakform_declares_dt_dependent_tangent():
         poro.tangent_depends_on_dt = False
 
 
-def test_problem_detects_dt_dependent_tangent():
-    pb = _build_column_problem(use_simple=True, name_suffix="_dt_detect")[0]
-    assert pb._tangent_depends_on_dt()
-
-    mesh = fd.mesh.box_mesh(nx=2, ny=2, nz=2, elm_type="hex8")
-    skeleton = fd.constitutivelaw.ElasticIsotrop(1.0e6, 0.3)
-    wf = fd.weakform.StressEquilibrium(skeleton)
-    pb_meca = fd.problem.NonLinear(fd.Assembly.create(wf, mesh))
-    assert not pb_meca._tangent_depends_on_dt()
-
-
 def test_time_step_change_ignores_round_off():
     pb = _build_column_problem(use_simple=True, name_suffix="_dt_round")[0]
     # a constant time step of 0.1 as computed by nlsolve (next_time - time)

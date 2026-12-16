@@ -272,7 +272,7 @@ class LagrangeMultiplierAssembly(AssemblyBase):
         self._pb = pb
         self.assemble_global_mat(compute)
 
-    def set_start(self, pb):
+    def set_start(self, pb, *, compute="all"):
         self._pb = pb
         if self.global_matrix is not None:
             self.assemble_global_mat("all")

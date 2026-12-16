@@ -64,5 +64,42 @@ def test_increment_solved_flag_tracks_the_increment():
     assert problem._increment_solved is False  # nothing left to commit
 
 
+@pytest.mark.parametrize("weakform_type", ["ImplicitDynamic", "ImplicitDynamic2"])
+def test_legacy_newmark_commits_history_with_the_completed_time_step(weakform_type):
+    fd.ModelingSpace("2Dplane")
+    mesh = fd.mesh.rectangle_mesh(3, 2, 0, 1, 0, 1, elm_type="quad4")
+    material = fd.constitutivelaw.ElasticIsotrop(100, 0.3)
+    weakform = getattr(fd.weakform, weakform_type)(material, 1.0, beta=0.25, gamma=0.5)
+    assembly = fd.Assembly.create(weakform, mesh)
+    problem = fd.problem.NonLinear(assembly)
+    problem.bc.add("Dirichlet", mesh.find_nodes("X", 0), "Disp", 0)
+    problem.bc.add("Neumann", mesh.find_nodes("X", 1), "DispX", 1.0)
+
+    completed_steps = []
+
+    def check_first_commit(pb):
+        completed_steps.append(pb.time)
+        if len(completed_steps) != 1:
+            return
+        assert pb.time == pytest.approx(0.1)
+        assert pb.dtime == pytest.approx(0.05)
+        displacement = pb.get_dof_solution().reshape(-1, mesh.n_nodes)
+        assert np.any(displacement)
+        expected_acceleration = displacement / (0.25 * 0.1**2)
+        expected_velocity = 0.5 * 0.1 * expected_acceleration
+        np.testing.assert_allclose(assembly.sv["Acceleration"], expected_acceleration)
+        np.testing.assert_allclose(assembly.sv["Velocity"], expected_velocity)
+
+    problem.nlsolve(
+        dt=0.1,
+        tmax=0.15,
+        update_dt=False,
+        print_info=0,
+        callback=check_first_commit,
+        exec_callback_at_each_iter=True,
+    )
+    assert completed_steps == pytest.approx([0.1, 0.15])
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

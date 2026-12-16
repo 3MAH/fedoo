@@ -5,7 +5,7 @@ channels:
   - set3mah
 
 dependencies:
-  - python=3.10
+  - python=3.14
   - tomli
   - numpy>=2
   - scipy
@@ -30,5 +30,7 @@ dependencies:
   - trame
   - ipywidgets
   - pip:
-    - ipctk
+    # Match the ipc extra. The 1.6.1 Linux wheel can crash without AVX-512.
+    - 'ipctk>=1.6,!=1.6.1; sys_platform == "linux"'
+    - 'ipctk>=1.6; sys_platform != "linux"'
     - meshlane>=5.5.0

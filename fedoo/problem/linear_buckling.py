@@ -75,9 +75,9 @@ class LinearBuckling(_EigenvalueProblem):
         Prestressed assembly, a problem exposing it through ``assembly``, or
         the name of a registered assembly.
     reuse_assembled_matrix : bool, default=True
-        Reuse the cached preload matrix when all contributing weak forms agree
-        on whether geometric stiffness was enabled. If False, independently
-        assemble both required matrices.
+        Use the preload assembly when all contributing weak forms agree on
+        whether geometric stiffness was enabled. Assemble its matrix on demand
+        if it is missing. If False, independently assemble both required matrices.
     name : str, default="MainProblem"
         Name of the problem.
 
@@ -228,36 +228,28 @@ class LinearBuckling(_EigenvalueProblem):
 
     def _assemble_operators(self):
         state = _geometric_stiffness_state(self.__assembly)
-        source_matrix = self.__assembly.current.global_matrix
-        can_reuse = self.reuse_assembled_matrix and source_matrix is not None
+        can_reuse = self.reuse_assembled_matrix and state != "mixed"
 
-        if can_reuse and state == "disabled":
-            self._material_assembly = self.__assembly
-            self._material_stiffness_matrix = as_global_csr(
-                source_matrix, self.n_dof
-            ).copy()
-            (
-                self._total_assembly,
-                self._total_stiffness_matrix,
-            ) = self._assemble_matrix(True)
-        elif can_reuse and state == "enabled":
-            self._total_assembly = self.__assembly
-            self._total_stiffness_matrix = as_global_csr(
-                source_matrix, self.n_dof
-            ).copy()
-            (
-                self._material_assembly,
-                self._material_stiffness_matrix,
-            ) = self._assemble_matrix(False)
-        else:
-            (
-                self._material_assembly,
-                self._material_stiffness_matrix,
-            ) = self._assemble_matrix(False)
-            (
-                self._total_assembly,
-                self._total_stiffness_matrix,
-            ) = self._assemble_matrix(True)
+        if not (can_reuse and state == "disabled"):
+            self._material_assembly, self._material_stiffness_matrix = (
+                self._assemble_matrix(False)
+            )
+        if not (can_reuse and state == "enabled"):
+            self._total_assembly, self._total_stiffness_matrix = self._assemble_matrix(
+                True
+            )
+
+        if can_reuse:
+            current = self.__assembly.current
+            if current.global_matrix is None:
+                current.assemble_global_mat("matrix")
+            matrix = as_global_csr(current.global_matrix, self.n_dof).copy()
+            if state == "enabled":
+                self._total_assembly = self.__assembly
+                self._total_stiffness_matrix = matrix
+            else:
+                self._material_assembly = self.__assembly
+                self._material_stiffness_matrix = matrix
 
         self._geometric_stiffness_matrix = (
             self._total_stiffness_matrix - self._material_stiffness_matrix

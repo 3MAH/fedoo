@@ -503,6 +503,12 @@ class Simcoon(MechanicalUMAT):
             return self.tangent_mode
         return 2 if getattr(assembly, "_automatic_consistent_tangent", False) else 1
 
+    def get_elastic_tangent(self, assembly, pb):
+        """Evaluate the elastic tangent at the committed finite-strain state."""
+        if self._uses_on_demand_elastic_tangent(assembly, pb):
+            return self._evaluate_elastic_tangent(assembly, pb, tangent_mode=0)
+        return super().get_elastic_tangent(assembly, pb)
+
     def __init__(
         self,
         umat_name,

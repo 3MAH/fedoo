@@ -40,6 +40,39 @@ Known gaps and planned work, not yet in a release. An item moves to
 
 ## [Unreleased]
 
+### Added
+
+- **`AssemblyBase.iter_leaf_weakforms()`** walks the weak forms of a single
+  assembly or a nested assembly sum. Custom UMATs can override
+  `get_elastic_tangent()` to provide a safe tangent at the committed state.
+  See `docs/user_problems.rst` for the expected tangent measures in TL and UL.
+
+### Changed
+
+- **Nonlinear increment preparation** reuses the installed Newton tangent
+  when possible. `nlsolve()` combines matrix and residual assembly when the
+  ordinary predictor needs a fresh matrix, and uses residual-only assembly
+  when it can reuse the tangent or when committing the final increment.
+- **Safe stiffness on demand.** Forced elastic prediction and adaptive
+  stiffness can request a separate safe matrix assembled at the committed
+  configuration. In finite strain, Simcoon evaluates the elastic tangent on
+  a private copy of the material state. Safe and Newton tangents share the
+  same TL and UL conversion, and the assembly restores its regular tangent
+  and matrix after returning the safe matrix.
+
+### Fixed
+
+- Legacy `ImplicitDynamic` and `ImplicitDynamic2` now commit velocity and
+  acceleration using the completed step size. Both formulations and
+  `ArtificialDamping` refresh their predictor tangent when `dt` changes.
+  Adaptive artificial damping also refreshes the predictor at constant `dt`.
+
+### Migration
+
+- Overrides of `set_start()` on custom assemblies and `NonLinear` subclasses
+  must accept the `compute` keyword. Assembly types with their own startup
+  requirements can ignore it.
+
 ## [1.3.0] - 2026-12-07
 
 fedoo 1.3 adds the thermo-mechanical coupling, with the thermo-mechanical laws

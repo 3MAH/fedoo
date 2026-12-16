@@ -47,6 +47,12 @@ def test_iter_leaf_preserves_assembly_sum_hierarchy():
 
     weakform_sum = assembly_1.weakform + assembly_2.weakform
     assert list(weakform_sum.iter_leaf()) == weakform_sum.list_weakform
+    assembly_2.weakform = weakform_sum
+    assert list(outer.iter_leaf_weakforms()) == [
+        assembly_1.weakform,
+        *weakform_sum.list_weakform,
+        assembly_1.weakform,
+    ]
 
 
 @pytest.mark.parametrize("structure", ["beam", "shell"])

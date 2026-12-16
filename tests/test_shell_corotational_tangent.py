@@ -49,7 +49,7 @@ def test_automatic_tangent_stagnation_and_attempt_reset(monkeypatch, adaptive):
     monkeypatch.setattr(pb, "_xbc_is_applied", lambda: True)
     monkeypatch.setattr(pb, "solve_nr_increment", lambda: None)
     monkeypatch.setattr(
-        pb, "_elastic_reference_matrix", lambda **kwargs: assembly.current.global_matrix
+        pb, "_elastic_reference_matrix", lambda: assembly.current.global_matrix
     )
 
     def update(compute, **kwargs):
