@@ -137,6 +137,9 @@ ____________________________________________
 
    fedoo.MPC
 
+For memory tuning when a constraint has many master DOFs, see
+:ref:`constraint-reduction-cache`.
+
 
 Advanced BC and constraints
 ==============================

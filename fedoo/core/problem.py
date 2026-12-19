@@ -1,9 +1,17 @@
 # base class
+from operator import index
+import warnings
+
 import numpy as np
 import scipy.sparse as sparse
 
 from fedoo.core.base import ProblemBase, AssemblyBase
+from fedoo.core._sparsematrix import _csr_matvec
 from fedoo.core.output import _ProblemOutput, _get_results
+
+
+_MIB = 1024**2
+_DEFAULT_REDUCTION_CACHE_MIB = 128
 
 
 def _same_sparse(a, b):
@@ -15,6 +23,66 @@ def _same_sparse(a, b):
         and np.array_equal(a.indices, b.indices)
         and np.array_equal(a.data, b.data)
     )
+
+
+def _over_reduction_cache_budget(estimate, budget, mode):
+    if estimate <= budget:
+        return False
+    action = (
+        "Using the sparse constraint reduction."
+        if mode == "auto"
+        else "Building the cache because mode='on'. Use mode='off' to save memory."
+    )
+    warnings.warn(
+        f"Estimated constraint reduction cache build memory ({estimate / _MIB:.1f} MiB) "
+        f"exceeds the configured budget ({budget / _MIB:g} MiB). {action}",
+        stacklevel=4,
+    )
+    return mode == "auto"
+
+
+def _reduction_operator(A, mat_cb, *, budget=None, mode="auto"):
+    """Operator of the reduction R = MatCB.T A MatCB on the values of A.
+
+    For any matrix with the sparsity pattern of the CSR matrix ``A``,
+    ``R = csr_matrix((op @ A.data, indices, indptr))``. R has the structural
+    pattern of the product: no entry is dropped when values cancel.
+    Each stored entry (k, l) of A contributes C[k, i] * C[l, j] to R[i, j],
+    for the nonzeros C[k, i] and C[l, j] of rows k and l of C = MatCB.
+    In automatic mode, return None if the estimated build exceeds the budget.
+    """
+    m = mat_cb.shape[1]
+    # Allow for input-sized work arrays and the CSR copy of the constraints.
+    estimate = 40 * A.nnz + 32 * (A.shape[0] + m + 1 + mat_cb.nnz)
+    if budget is not None and mode == "auto":
+        if _over_reduction_cache_budget(estimate, budget, mode):
+            return None
+
+    cb = mat_cb.tocsr()
+    k = np.repeat(np.arange(A.shape[0]), np.diff(A.indptr))
+    l = A.indices
+    row_nnz = np.diff(cb.indptr.astype(np.int64, copy=False))
+    nk, nl = row_nnz[k], row_nnz[l]
+    n_pairs = nk * nl
+    n_contributions = int(n_pairs.sum())
+    # Allow for expanded COO indices and values, sorting and CSR conversion.
+    estimate += (128 + 2 * max(0, cb.dtype.itemsize - 8)) * n_contributions
+    if budget is not None and _over_reduction_cache_budget(estimate, budget, mode):
+        return None
+
+    entry = np.repeat(np.arange(A.nnz), n_pairs)  # entry of A of each pair
+    t = np.arange(n_contributions) - np.repeat(np.cumsum(n_pairs) - n_pairs, n_pairs)
+    pos_i = cb.indptr[k[entry]] + t // nl[entry]
+    pos_j = cb.indptr[l[entry]] + t % nl[entry]
+    keys = cb.indices[pos_i].astype(np.int64) * m + cb.indices[pos_j]
+    keys, red_entry = np.unique(keys, return_inverse=True)
+    op = sparse.csr_matrix(
+        (cb.data[pos_i] * cb.data[pos_j], (red_entry, entry)),
+        shape=(len(keys), A.nnz),
+    )
+    indptr = np.concatenate(([0], np.cumsum(np.bincount(keys // m, minlength=m))))
+    idx_dtype = np.int32 if len(keys) < 2**31 else np.int64
+    return op, (keys % m).astype(idx_dtype), indptr.astype(idx_dtype)
 
 
 class Problem(ProblemBase):
@@ -70,6 +138,8 @@ class Problem(ProblemBase):
         self._dof_slave = np.array([])  # dof from dirichlet bc or mpc
         self._dof_free = np.array([])
         self._MFext = None
+        self._reduction_cache_mode = "auto"
+        self._reduction_cache_budget = _DEFAULT_REDUCTION_CACHE_MIB * _MIB
 
         # prepering output demand to export results
         self._problem_output = _ProblemOutput()
@@ -396,6 +466,30 @@ class Problem(ProblemBase):
     def get_A(self):
         return self.__A
 
+    def set_reduction_cache(
+        self, mode="auto", *, max_memory_mib=_DEFAULT_REDUCTION_CACHE_MIB
+    ):
+        """Set the policy and estimated build budget for the reduction cache.
+
+        In "auto" mode, above-budget builds fall back to the sparse product.
+        In "on" mode, they proceed with a warning. "off" skips the cache.
+        max_memory_mib is a nonnegative integer for the build estimate.
+        """
+        if mode not in ("auto", "off", "on"):
+            raise ValueError("mode must be 'auto', 'off', or 'on'")
+        if isinstance(max_memory_mib, (bool, np.bool_)):
+            raise TypeError("max_memory_mib must be an integer")
+        budget_mib = index(max_memory_mib)
+        if budget_mib < 0:
+            raise ValueError("max_memory_mib must be nonnegative")
+        budget = budget_mib * _MIB
+        if (mode, budget) != (self._reduction_cache_mode, self._reduction_cache_budget):
+            self._reduction_cache_mode = mode
+            self._reduction_cache_budget = budget
+            self._reduction = None
+            self._reduced_cache = None
+            self.invalidate_factorization()
+
     def _reduced_system_matrix(self):
         """Return MatCB.T A MatCB, the system matrix on the free dof.
 
@@ -407,9 +501,103 @@ class Problem(ProblemBase):
         A, mat_cb = self.__A, self._MatCB
         cache = getattr(self, "_reduced_cache", None)
         if cache is None or cache[0] is not A or cache[1] is not mat_cb:
-            cache = (A, mat_cb, mat_cb.T @ A @ mat_cb)
+            cache = (A, mat_cb, self._reduce(A, mat_cb))
             self._reduced_cache = cache
         return cache[2]
+
+    def _reduce(self, A, mat_cb):
+        """MatCB.T A MatCB on a sparsity pattern that does not change.
+
+        The sparse triple product drops the entries that cancel, so its
+        pattern changes between Newton iterations and the direct solver redoes
+        its analysis. From the second time the same pattern of A and the same
+        MatCB are seen, R.data = op @ A.data on the structural pattern instead.
+        """
+        if (
+            self._reduction_cache_mode == "off"
+            or not (sparse.issparse(A) and A.format == "csr")
+            or mat_cb.shape[1] == 0
+        ):
+            return mat_cb.T @ A @ mat_cb
+        red = getattr(self, "_reduction", None)
+        same = (
+            red is not None
+            and np.array_equal(A.indptr, red["A_indptr"])
+            and np.array_equal(A.indices, red["A_indices"])
+            # MatCB is rebuilt at each increment: compare its content
+            and _same_sparse(mat_cb, red["mat_cb"])
+        )
+        if not same:
+            self._reduction = {
+                "A_indptr": A.indptr.copy(),
+                "A_indices": A.indices.copy(),
+                "mat_cb": mat_cb,
+                "op": None,
+            }
+            return mat_cb.T @ A @ mat_cb
+        if red["op"] is None:
+            operator = _reduction_operator(
+                A,
+                mat_cb,
+                budget=self._reduction_cache_budget,
+                mode=self._reduction_cache_mode,
+            )
+            if operator is None:
+                # Remember the fallback until A's pattern or the constraints change.
+                red["op"] = False
+            else:
+                red["op"], red["indices"], red["indptr"] = operator
+        if red["op"] is False:
+            return mat_cb.T @ A @ mat_cb
+        m = mat_cb.shape[1]
+        return type(A)(
+            (_csr_matvec(red["op"], A.data), red["indices"], red["indptr"]),
+            shape=(m, m),
+        )
+
+    def _assume_sym(self):
+        """True if every leaf assembly of the problem is assembled with
+        ``assume_sym=True``. An assembly that does not say so (a constraint
+        with its own matrix, an unresolved option) counts as nonsymmetric."""
+        assembly = getattr(self, "assembly", None)
+        if assembly is None or not hasattr(assembly, "iter_leaf"):
+            return False
+        leaves = list(assembly.iter_leaf())
+        return bool(leaves) and all(
+            getattr(leaf, "assume_sym", None) is True for leaf in leaves
+        )
+
+    def _rigid_body_modes(self):
+        """Rigid body modes of the displacement (and rotation) dof, on the
+        free dof: near null space of a mechanical problem, for the algebraic
+        multigrid preconditioners (PETSc GAMG). None without a "Disp" vector.
+        With multi-point constraints, their projection MatCB.T @ modes."""
+        space = self.space
+        if (
+            self.mesh is None
+            or "Disp" not in space.list_vectors()
+            or len(self._dof_free) == 0
+        ):
+            return None
+        disp = space.get_rank_vector("Disp")
+        ndim = len(disp)
+        rot = None
+        if ndim == 3 and "Rot" in space.list_vectors():
+            rot = space.get_rank_vector("Rot")
+        n_nodes = self.mesh.n_nodes
+        nodes = np.arange(n_nodes)
+        x = self.mesh.nodes[:, :ndim] - self.mesh.nodes[:, :ndim].mean(axis=0)
+        # rotation about the axis: u_i = -x_j, u_j = x_i
+        planes = [(0, 1, 2)] if ndim == 2 else [(0, 1, 2), (1, 2, 0), (2, 0, 1)]
+        modes = np.zeros((self.n_dof, ndim + len(planes)))
+        for i, r in enumerate(disp):
+            modes[r * n_nodes + nodes, i] = 1.0
+        for k, (i, j, axis) in enumerate(planes):
+            modes[disp[i] * n_nodes + nodes, ndim + k] = -x[:, j]
+            modes[disp[j] * n_nodes + nodes, ndim + k] = x[:, i]
+            if rot is not None:
+                modes[rot[axis] * n_nodes + nodes, ndim + k] = 1.0
+        return self._MatCB.T @ modes
 
     def _solve_reduced(self, rhs):
         """Solve the free-dof system for a right-hand side (a

@@ -2,7 +2,56 @@ import numpy as np
 import pytest
 
 import fedoo as fd
+from fedoo.lib_elements import element_base
 from fedoo.lib_elements.element_list import get_element
+
+
+@pytest.mark.parametrize("use_numba", [False, True], ids=["numpy", "numba"])
+def test_3x3_jacobian_guard_uses_lapack_only_for_flagged_matrices(
+    monkeypatch, use_numba
+):
+    if use_numba:
+        pytest.importorskip("numba")
+    else:
+        monkeypatch.setattr(element_base, "_KERNELS", [None, None])
+
+    nearly_singular = np.ones((3, 3))
+    nearly_singular[1, 1] += 2e-8
+    nearly_singular[2, 2] += 2e-8
+    regular = np.diag([1.0, 0.5, 2.0])
+    jacobians = np.stack(
+        [regular * 1e-50, nearly_singular, regular * 1e50, nearly_singular * 1e-8]
+    )[::-1]
+    expected_fallback = jacobians[::2]
+    det, inv = np.linalg.det, np.linalg.inv
+    expected_det, expected_inv = det(jacobians), inv(jacobians)
+    calls = []
+
+    def checked_det(a):
+        np.testing.assert_array_equal(a, expected_fallback)
+        calls.append("det")
+        return det(a)
+
+    def checked_inv(a):
+        np.testing.assert_array_equal(a, expected_fallback)
+        calls.append("inv")
+        return inv(a)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(np.linalg, "det", checked_det)
+        patch.setattr(np.linalg, "inv", checked_inv)
+        np.testing.assert_allclose(
+            element_base._small_det(jacobians), expected_det, rtol=2e-13, atol=0
+        )
+        np.testing.assert_allclose(
+            element_base._small_inv(jacobians), expected_inv, rtol=2e-13, atol=0
+        )
+    assert calls == ["det", "inv"]
+
+    singular = np.ones((3, 3))
+    assert element_base._small_det(singular) == 0
+    with pytest.raises(np.linalg.LinAlgError):
+        element_base._small_inv(singular)
 
 
 DISTORTED_ELEMENTS = [

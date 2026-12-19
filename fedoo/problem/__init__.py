@@ -639,6 +639,42 @@ inherently dynamic (e.g., rapid snap-through or post-buckling).
 
 Example: :ref:`sphx_glr_examples_finite_strain_neohookean_snap_through.py`
 (Newmark integrator on a :class:`NonLinear` problem, passing a limit point).
+
+
+Other options
+=============
+
+.. _constraint-reduction-cache:
+
+Constraint reduction cache
+--------------------------
+
+For repeated solves with the same stiffness pattern and constraints, fedoo
+can cache the mapping that forms the reduced matrix
+:math:`C^{\mathsf{T}} A C`. The mapping retains structural zeros so a solver
+such as standalone MUMPS can reuse its symbolic analysis. A wide MPC can
+generate many contributions for each stiffness entry, increasing temporary
+memory during the cache build.
+
+Use :meth:`~fedoo.Problem.set_reduction_cache` to select the
+policy for one problem:
+
+.. code-block:: python
+
+   pb.set_reduction_cache("auto", max_memory_mib=128)
+
+* ``"auto"`` (default) estimates cache build memory before expanding the
+  contributions. Above the budget it warns and uses the sparse matrix
+  product for that stiffness pattern and constraint matrix.
+* ``"off"`` uses the sparse matrix product directly. All boundary conditions
+  and MPC equations still apply.
+* ``"on"`` builds the cache when the pattern repeats, with a warning if the
+  estimate exceeds the budget.
+
+The default 128 MiB budget applies to the estimated cache build and work
+arrays. It does not measure currently available RAM or cap total process
+memory. The reduced matrix and the solver's factorization need their own
+memory, including when the cache is disabled.
 """
 
 from .explicit_dynamic import ExplicitDynamic
