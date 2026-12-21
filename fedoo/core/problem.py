@@ -656,6 +656,17 @@ class Problem(ProblemBase):
 
         dof_slave.update(dof_blocked)
         dof_slave = np.fromiter(dof_slave, int, len(dof_slave))
+        # Without MPCs only the constrained indices determine the projection.
+        # Loads and prescribed values have already been refreshed above.
+        if (
+            not build_mpc
+            and self._MFext is None
+            and hasattr(self, "_MatCB")
+            and self._MatCB.shape[0] == n_dof
+            and np.array_equal(dof_slave, self._dof_slave)
+        ):
+            self.__B = F
+            return
         # Both inputs are unique, and arange already has the required order.
         dof_free = np.setdiff1d(np.arange(n_dof), dof_slave, assume_unique=True)
 

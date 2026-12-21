@@ -51,6 +51,37 @@ def _build_plate_problem():
     return pb
 
 
+def test_dirichlet_projection_reuse_refreshes_loads_and_checks_indices():
+    pb = _build_plate_problem()
+    node, other = pb._dof_free[:2]
+    pb.bc.add("Neumann", [node], "DispX", 2.0, start_value=0.0)
+    pb.apply_boundary_conditions(0.5)
+    projection = pb._MatCB
+    load, prescribed = pb.get_B().copy(), pb._Xbc.copy()
+    assert np.any(load) and np.any(prescribed)
+    pb.apply_boundary_conditions(1.0)
+    assert pb._MatCB is projection
+    np.testing.assert_allclose(pb.get_B(), 2 * load)
+    np.testing.assert_allclose(pb._Xbc, 2 * prescribed)
+
+    pb.bc.add("Dirichlet", [other], "DispX", 0.0)
+    pb.apply_boundary_conditions()
+    assert pb._MatCB is not projection
+    np.testing.assert_array_equal(
+        pb._dof_free, np.setdiff1d(np.arange(pb.n_dof), pb._dof_slave)
+    )
+
+    # Same slave index, but it now depends on another unknown.
+    pb.bc.remove(-1)
+    pb.bc.mpc([[other], [node]], ["DispX", "DispX"], [np.ones(1), -np.ones(1)])
+    pb.apply_boundary_conditions()
+    assert pb._MatCB[other].nnz == 1
+    pb.bc.remove(-1)
+    pb.bc.add("Dirichlet", [other], "DispX", 0.0)
+    pb.apply_boundary_conditions()
+    assert pb._MatCB[other].nnz == 0
+
+
 @pytest.mark.skipif(
     not HAS_DIRECT_BACKEND,
     reason="No direct backend (pypardiso, python-mumps or petsc4py) installed",
