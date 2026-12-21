@@ -656,8 +656,8 @@ class Problem(ProblemBase):
 
         dof_slave.update(dof_blocked)
         dof_slave = np.fromiter(dof_slave, int, len(dof_slave))
-        # dof_slave= np.unique(np.hstack(dof_slave)).astype(int)
-        dof_free = np.setdiff1d(range(n_dof), dof_slave).astype(int)
+        # Both inputs are unique, and arange already has the required order.
+        dof_free = np.setdiff1d(np.arange(n_dof), dof_slave, assume_unique=True)
 
         # build matrix MPC
         if build_mpc:
