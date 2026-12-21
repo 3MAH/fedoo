@@ -1655,6 +1655,7 @@ class NonLinear(Problem):
             hooks finalize or discard trial history. The solver must leave
             Fedoo's committed state untouched.
         """
+        commit = rollback = None
         if increment_solver is not None:
             self.check_increment_solver()
             commit = getattr(increment_solver, "commit", None)
@@ -1764,30 +1765,32 @@ class NonLinear(Problem):
             else:
                 self.set_start(save_results, callback)
 
-            # self.solve_time_increment = Newton Raphson loop
-            if increment_solver is None:
-                convergence, nb_nr_iter, error = self.solve_time_increment(
-                    max_subiter, tol_nr
-                )
-            else:
-                try:
+            increment_ratio = 0.0
+            try:
+                if increment_solver is None:
+                    convergence, nb_nr_iter, error = self.solve_time_increment(
+                        max_subiter, tol_nr
+                    )
+                else:
                     convergence, nb_nr_iter, error = self._external_increment(
                         increment_solver, max_subiter, tol_nr
                     )
-                except Exception:
+                if convergence and max_increment:
+                    increment_ratio, limited = self._increment_ratio(max_increment)
+                accepted = convergence and increment_ratio <= 1
+                if accepted and commit is not None:
+                    commit(self)
+            except Exception:
+                if increment_solver is not None:
                     self.to_start()
                     if rollback is not None:
                         rollback(self)
-                    raise
-                if not convergence and rollback is not None:
-                    rollback(self)
+                raise
+            if not accepted and rollback is not None:
+                rollback(self)
 
-            increment_ratio = 0.0
             if convergence and max_increment:
-                increment_ratio, limited = self._increment_ratio(max_increment)
                 if increment_ratio > 1:
-                    if increment_solver is not None and rollback is not None:
-                        rollback(self)
                     message = (
                         f"The change of '{limited}' over the increment is "
                         f"{increment_ratio:.3g} times its max_increment limit"
@@ -1812,14 +1815,6 @@ class NonLinear(Problem):
                     continue
 
             if convergence:
-                if increment_solver is not None and commit is not None:
-                    try:
-                        commit(self)
-                    except Exception:
-                        self.to_start()
-                        if rollback is not None:
-                            rollback(self)
-                        raise
                 self._auto_tangent_retry = False
                 self.time = self.time + self.dtime  # update time value
                 self.__iter += 1
