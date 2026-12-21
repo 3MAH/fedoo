@@ -1537,8 +1537,14 @@ class NonLinear(Problem):
         ):
             raise ValueError("Invalid external displacement")
         self._dU = total.astype(float, copy=False) - self._U
-        projected = self._MatCB @ self._dU[self._dof_free] + self._Xbc
-        if not np.allclose(self._dU, projected, rtol=1e-12, atol=1e-14):
+        if self._MFext is None:
+            # On free DOFs the Dirichlet projection is the identity.
+            actual = self._dU[self._dof_slave]
+            projected = self._Xbc[self._dof_slave]
+        else:
+            actual = self._dU
+            projected = self._MatCB @ actual[self._dof_free] + self._Xbc
+        if not np.allclose(actual, projected, rtol=1e-12, atol=1e-14):
             raise ValueError("External displacement violates constraints")
         self.update("vector")
         error = self.compute_nr_error()
