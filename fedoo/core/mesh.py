@@ -727,31 +727,28 @@ class Mesh(MeshBase):
         """
         n_nodes = self.n_nodes
         nds_del = node_couples[:, 1]  # list des noeuds a supprimer
-        nds_kept = node_couples[:, 0]  # list des noeuds a conserver
-
-        unique_nodes, ordre = np.unique(nds_del, return_index=True)
-        assert len(unique_nodes) == len(nds_del), "A node can't be deleted 2 times"
-        # ordre = np.argsort(nds_del)
-        j = 0
-        new_num = np.zeros(n_nodes, dtype="int")
-        for nd in range(n_nodes):
-            if j < len(nds_del) and nd == nds_del[ordre[j]]:
-                # test if some nodes are equal to deleted node among the kept nodes. If required update the kept nodes values
-                deleted_nodes = np.where(
-                    nds_kept == nds_del[ordre[j]]
-                )[
-                    0
-                ]  # index of nodes to kept that are deleted and need to be updated to their new values
-                nds_kept[deleted_nodes] = nds_kept[ordre[j]]
-                j += 1
+        nds_kept = node_couples[:, 0]
+        assert len(np.unique(nds_del)) == len(nds_del), "Duplicate merge source"
+        keep = np.ones(n_nodes, dtype=bool)
+        keep[nds_del] = False
+        new_num = np.cumsum(keep, dtype=int) - 1
+        # A merge target may itself be deleted. Resolve these chains before
+        # compacting, without writing intermediate targets into node_couples.
+        if not keep[nds_kept].all():
+            parent = np.arange(n_nodes)
+            parent[nds_del] = nds_kept
+            for _ in range(len(nds_del).bit_length()):
+                parent[nds_del] = parent[parent[nds_del]]
+                nds_kept = parent[nds_del]
+                if keep[nds_kept].all():
+                    break
             else:
-                new_num[nd] = nd - j
-        new_num[nds_del] = new_num[node_couples[:, 0]]
-        list_nd_new = [nd for nd in range(n_nodes) if not (nd in nds_del)]
+                raise ValueError("Circular node merge")
+        new_num[nds_del] = new_num[nds_kept]
         self.elements = new_num[self.elements]
         for key in self.node_sets:
             self.node_sets[key] = new_num[self.node_sets[key]]
-        self.nodes = self.nodes[list_nd_new]
+        self.nodes = self.nodes[keep]
         self.reset_interpolation()
 
     def remove_nodes(self, index_nodes: list[int] | np.ndarray[int]) -> np.ndarray[int]:
