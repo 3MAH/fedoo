@@ -1500,6 +1500,50 @@ class NonLinear(Problem):
         self._t_fact_inc = None
         return 0, subiter, error
 
+    def check_increment_solver(self):
+        """Raise ValueError if the configured analysis requires Fedoo's own iterations."""
+        if (
+            self.time_integrators
+            or self.nr_parameters["criterion"] != "Force"
+            or self._step_size_callback
+            or self._step_filter_callback
+            or self._ls_callbacks
+            or self.bc._update_during_inc
+        ):
+            raise ValueError(
+                "increment_solver requires a static Force problem without "
+                "line search, step filters or evolving constraints"
+            )
+
+    def _external_increment(self, solver, max_subiter, tol_nr):
+        """Check a trial against the full constraint map and Fedoo's residual."""
+        self.check_increment_solver()
+        self._alpha = 1
+        self.apply_boundary_conditions(self.t_fact, self.t_fact_old)
+        total, count = solver(self, max_subiter, tol_nr)
+        if (
+            isinstance(count, (bool, np.bool_))
+            or not isinstance(count, (int, np.integer))
+            or not 0 <= count <= max_subiter
+        ):
+            raise ValueError("Invalid external iteration count")
+        if total is None:
+            return False, count, np.inf
+        total = np.asarray(total)
+        if (
+            total.shape != (self.n_dof,)
+            or total.dtype.kind not in "fiu"
+            or not np.isfinite(total).all()
+        ):
+            raise ValueError("Invalid external displacement")
+        self._dU = total.astype(float, copy=False) - self._U
+        projected = self._MatCB @ self._dU[self._dof_free] + self._Xbc
+        if not np.allclose(self._dU, projected, rtol=1e-12, atol=1e-14):
+            raise ValueError("External displacement violates constraints")
+        self.update("vector")
+        error = self.compute_nr_error()
+        return np.isfinite(error) and error <= tol_nr, count, error
+
     def nlsolve(
         self,
         dt: float = 0.1,
@@ -1517,6 +1561,7 @@ class NonLinear(Problem):
         exec_callback_at_each_iter: bool | None = None,
         dt_max: float | None = None,
         max_increment: dict[str, float] | None = None,
+        increment_solver: Callable | None = None,
     ) -> None:
         """Solve the non linear problem using the newton-raphson algorithm.
 
@@ -1601,7 +1646,19 @@ class NonLinear(Problem):
         exec_callback_at_each_iter, bool, default = False
             If True, the callback function is executed after each time
             iteration.
+        increment_solver : callable, optional
+            For a static Force problem, call solver(problem, max_subiter,
+            tol_nr) after applying boundary conditions. Return total DOFs in
+            Fedoo order and an iteration count, or (None, count) to reject.
+            Fedoo checks constraints, updates the material and checks force
+            equilibrium. Optional commit(problem) and rollback(problem)
+            hooks finalize or discard trial history. The solver must leave
+            Fedoo's committed state untouched.
         """
+        if increment_solver is not None:
+            self.check_increment_solver()
+            commit = getattr(increment_solver, "commit", None)
+            rollback = getattr(increment_solver, "rollback", None)
         # parameters
         if tmax is not None:
             self.tmax = tmax
@@ -1708,14 +1765,29 @@ class NonLinear(Problem):
                 self.set_start(save_results, callback)
 
             # self.solve_time_increment = Newton Raphson loop
-            convergence, nb_nr_iter, error = self.solve_time_increment(
-                max_subiter, tol_nr
-            )
+            if increment_solver is None:
+                convergence, nb_nr_iter, error = self.solve_time_increment(
+                    max_subiter, tol_nr
+                )
+            else:
+                try:
+                    convergence, nb_nr_iter, error = self._external_increment(
+                        increment_solver, max_subiter, tol_nr
+                    )
+                except Exception:
+                    self.to_start()
+                    if rollback is not None:
+                        rollback(self)
+                    raise
+                if not convergence and rollback is not None:
+                    rollback(self)
 
             increment_ratio = 0.0
             if convergence and max_increment:
                 increment_ratio, limited = self._increment_ratio(max_increment)
                 if increment_ratio > 1:
+                    if increment_solver is not None and rollback is not None:
+                        rollback(self)
                     message = (
                         f"The change of '{limited}' over the increment is "
                         f"{increment_ratio:.3g} times its max_increment limit"
@@ -1740,6 +1812,14 @@ class NonLinear(Problem):
                     continue
 
             if convergence:
+                if increment_solver is not None and commit is not None:
+                    try:
+                        commit(self)
+                    except Exception:
+                        self.to_start()
+                        if rollback is not None:
+                            rollback(self)
+                        raise
                 self._auto_tangent_retry = False
                 self.time = self.time + self.dtime  # update time value
                 self.__iter += 1
