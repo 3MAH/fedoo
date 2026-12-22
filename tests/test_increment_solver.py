@@ -158,3 +158,46 @@ def test_commit_error_restores_the_last_accepted_increment():
         0.5 * np.asarray(ref.assembly.sv["Stress"]),
         atol=1e-12,
     )
+
+
+def test_named_factory_runs_once_per_problem(monkeypatch):
+    expected = solve(plate())
+    trials = []
+
+    def factory(problem, *, device):
+        assert not problem._initialized
+        assert device == "example"
+        trial = Trial(expected)
+        trials.append(trial)
+        return trial
+
+    def lookup(group, name):
+        assert (group, name) == ("fedoo.increment_solvers", "custom")
+        return factory
+
+    monkeypatch.setattr("fedoo.problem.non_linear._load_solver", lookup)
+    for _ in range(2):
+        actual = solve(
+            plate(), "Custom", increment_solver_options={"device": "example"}
+        )
+        np.testing.assert_allclose(actual, expected)
+    assert [trial.commits for trial in trials] == [2, 2]
+
+
+def test_named_factory_can_decline_before_initialization(monkeypatch):
+    monkeypatch.setattr(
+        "fedoo.problem.non_linear._load_solver", lambda *_: lambda problem: None
+    )
+    np.testing.assert_allclose(solve(plate(), "custom"), solve(plate()))
+
+
+def test_bad_factory_or_options_fail_before_trial(monkeypatch):
+    monkeypatch.setattr(
+        "fedoo.problem.non_linear._load_solver", lambda *_: lambda problem: 0
+    )
+    pb = plate()
+    with pytest.raises(TypeError, match="callable"):
+        solve(pb, "custom")
+    with pytest.raises(TypeError, match="named"):
+        solve(pb, Trial(None), increment_solver_options={"device": "cpu"})
+    assert not pb._initialized

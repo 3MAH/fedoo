@@ -5,7 +5,7 @@ from fedoo.core.assembly_sum import AssemblySum
 from fedoo.core.problem import Problem
 from fedoo.core.time_evolution import normalize_time_evolution
 from fedoo.problem.line_search import line_search, _line_search_manager
-from fedoo.core.base import InvalidKinematicStateError
+from fedoo.core.base import InvalidKinematicStateError, _load_solver
 import warnings
 from typing import Callable
 
@@ -1561,7 +1561,8 @@ class NonLinear(Problem):
         exec_callback_at_each_iter: bool | None = None,
         dt_max: float | None = None,
         max_increment: dict[str, float] | None = None,
-        increment_solver: Callable | None = None,
+        increment_solver: Callable | str | None = None,
+        increment_solver_options: dict | None = None,
     ) -> None:
         """Solve the non linear problem using the newton-raphson algorithm.
 
@@ -1646,7 +1647,7 @@ class NonLinear(Problem):
         exec_callback_at_each_iter, bool, default = False
             If True, the callback function is executed after each time
             iteration.
-        increment_solver : callable, optional
+        increment_solver : callable or str, optional
             For a static Force problem, call solver(problem, max_subiter,
             tol_nr) after applying boundary conditions. Return total DOFs in
             Fedoo order and an iteration count, or (None, count) to reject.
@@ -1654,12 +1655,14 @@ class NonLinear(Problem):
             equilibrium. Optional commit(problem) and rollback(problem)
             hooks finalize or discard trial history. The solver must leave
             Fedoo's committed state untouched.
+
+            A name selects a factory from the ``fedoo.increment_solvers``
+            entry point group. Fedoo calls the factory once per solve, before
+            initialization. It receives the problem and returns a trial solver
+            or None to use Fedoo's own iterations.
+        increment_solver_options : dict, optional
+            Keyword arguments for a named factory, e.g. ``{"device": "cpu"}``.
         """
-        commit = rollback = None
-        if increment_solver is not None:
-            self.check_increment_solver()
-            commit = getattr(increment_solver, "commit", None)
-            rollback = getattr(increment_solver, "rollback", None)
         # parameters
         if tmax is not None:
             self.tmax = tmax
@@ -1711,6 +1714,24 @@ class NonLinear(Problem):
             next_time = self.t0 + interval_output
         else:
             next_time = self.tmax  # next_time is the next exact time where the algorithm have to stop for output purpose
+
+        if isinstance(increment_solver, str):
+            factory = _load_solver("fedoo.increment_solvers", increment_solver.lower())
+            increment_solver = factory(self, **(increment_solver_options or {}))
+            if increment_solver is not None and not callable(increment_solver):
+                raise TypeError(
+                    "An increment solver factory must return a callable or None"
+                )
+        elif increment_solver_options is not None:
+            raise TypeError(
+                "increment_solver_options requires a named increment_solver"
+            )
+
+        commit = rollback = None
+        if increment_solver is not None:
+            self.check_increment_solver()
+            commit = getattr(increment_solver, "commit", None)
+            rollback = getattr(increment_solver, "rollback", None)
 
         self.init_bc_start_value()
 
