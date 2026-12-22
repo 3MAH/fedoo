@@ -61,6 +61,9 @@ class Simcoon(MechanicalUMAT):
         got the continuum tangent of that integrator.
     name : str
         The name of the constitutive law
+    umat : callable, optional
+        Batch evaluator with the signature of ``simcoon.umat``. By default
+        each material update uses Simcoon's native evaluator.
     ncp : {"fischer_burmeister", "min"}, default="fischer_burmeister"
         Complementarity function of the local return mapping, forwarded to
         :func:`simcoon.umat`. ``"min"`` is the classic step on a single
@@ -100,7 +103,7 @@ class Simcoon(MechanicalUMAT):
 
     The regular constructor is
     ``Simcoon(umat_name, props, tangent_mode=None, name="", *, ncp=...,
-    integrator=...)``. ``name`` is the fourth positional argument: scripts
+    integrator=..., umat=None)``. ``name`` is the fourth positional argument: scripts
     written for the historical ``Simcoon(umat_name, props, name)`` order must
     pass it as ``name=...``.
 
@@ -205,6 +208,7 @@ class Simcoon(MechanicalUMAT):
         *,
         ncp="fischer_burmeister",
         integrator=None,
+        umat=None,
     ):
         """Build a Simcoon law from a modular material configuration.
 
@@ -219,6 +223,8 @@ class Simcoon(MechanicalUMAT):
             chosen by the nonlinear solver. See :class:`Simcoon`.
         name : str, optional
             Fedoo constitutive-law registration name.
+        umat : callable, optional
+            Batch evaluator for the MODUL law. See :class:`Simcoon`.
         ncp, integrator : str, optional
             Complementarity function and local integrator of the return
             mapping. See :class:`Simcoon`.
@@ -250,6 +256,7 @@ class Simcoon(MechanicalUMAT):
         material = cls.__new__(cls)
         MechanicalUMAT.__init__(
             material,
+            umat=umat,
             props=modular_material.props,
             n_statev=modular_material.nstatev,
             props_label=props_label,
@@ -512,11 +519,13 @@ class Simcoon(MechanicalUMAT):
         *,
         ncp="fischer_burmeister",
         integrator=None,
+        umat=None,
     ):
         # props is a nparray containing all the material variables
         # nstatev is a nparray containing all the material variables
         MechanicalUMAT.__init__(
             self,
+            umat=umat,
             props=props,
             tangent_mode=self._default_tangent_mode(tangent_mode, integrator),
             name=name,
@@ -1385,7 +1394,8 @@ class Simcoon(MechanicalUMAT):
         else:
             kinematic_form = {"corate": _CORATE_CODES[corate]}
         try:
-            return sim.umat(
+            evaluate = sim.umat if self.umat is None else self.umat
+            return evaluate(
                 self.umat_name,
                 *args,
                 **kinematic_form,
