@@ -24,6 +24,38 @@ def stack(mesh1, mesh2, name=""):
     return Mesh.stack(mesh1, mesh2, name)
 
 
+def _grid_elements(grid, elm_type):
+    """Connect a grid of node IDs, with one row per y coordinate."""
+    step = 2 if elm_type in ("tri6", "quad9") else 1
+    a = grid[:-step:step, :-step:step]
+    b = grid[:-step:step, step::step]
+    c = grid[step::step, step::step]
+    d = grid[step::step, :-step:step]
+    if elm_type == "quad4":
+        return np.stack((a, b, c, d), axis=-1).reshape(-1, 4)
+    if step == 2:
+        bottom = grid[:-2:2, 1:-1:2]
+        right = grid[1:-1:2, 2::2]
+        top = grid[2::2, 1:-1:2]
+        left = grid[1:-1:2, :-2:2]
+        center = grid[1:-1:2, 1:-1:2]
+        if elm_type == "quad9":
+            return np.stack(
+                (a, b, c, d, bottom, right, top, left, center), axis=-1
+            ).reshape(-1, 9)
+        lower = (a, b, d, bottom, center, left)
+        upper = (b, c, d, right, top, center)
+    elif elm_type == "tri3":
+        lower, upper = (a, b, d), (b, c, d)
+    else:
+        raise NameError("'{}' elements are not implemented".format(elm_type))
+
+    # Each row lists all lower triangles before its upper triangles.
+    return np.concatenate(
+        (np.stack(lower, axis=-1), np.stack(upper, axis=-1)), axis=1
+    ).reshape(-1, len(lower))
+
+
 def rectangle_mesh(
     nx=11,
     ny=11,
@@ -44,11 +76,11 @@ def rectangle_mesh(
         Numbers of nodes in the x and y axes (default = 11).
     x_min, x_max, y_min, y_max : int,float
         The boundary of the square (default : 0, 1, 0, 1).
-    elm_type : {'tri3', 'quad4', 'quad8', 'quad9'}
+    elm_type : {'tri3', 'tri6', 'quad4', 'quad8', 'quad9'}
         The type of the element generated (default='quad4')
 
         * 'tri3' -- 3 node linear triangular mesh
-        * 'tri6' -- 6 node linear triangular mesh
+        * 'tri6' -- 6 node quadratic triangular mesh
         * 'quad4' -- 4 node quadrangular mesh
         * 'quad8' -- 8 node quadrangular mesh (à tester)
         * 'quad9' -- 9 node quadrangular mesh
@@ -72,6 +104,7 @@ def rectangle_mesh(
         ny = int(ny // 2 * 2 + 1)  # pour nombre impair de noeuds
     X, Y = np.meshgrid(np.linspace(x_min, x_max, nx), np.linspace(y_min, y_max, ny))
     crd = np.c_[np.reshape(X, (-1, 1)), np.reshape(Y, (-1, 1))]
+    grid = np.arange(nx * ny).reshape(ny, nx)
     if elm_type == "quad8":
         dx = (x_max - x_min) / (nx - 1.0)
         dy = (y_max - y_min) / (ny - 1.0)
@@ -86,79 +119,24 @@ def rectangle_mesh(
         )
         crd3 = np.c_[np.reshape(X, (-1, 1)), np.reshape(Y, (-1, 1))]
         crd = np.vstack((crd, crd2, crd3))
-        elm = [
-            [
-                nx * j + i,
-                nx * j + i + 1,
-                nx * (j + 1) + i + 1,
-                nx * (j + 1) + i,
-                nx * ny + (nx - 1) * j + i,
-                nx * ny + (nx - 1) * ny + nx * j + i + 1,
-                nx * ny + (nx - 1) * (j + 1) + i,
-                nx * ny + (nx - 1) * ny + nx * j + i,
-            ]
-            for j in range(0, ny - 1)
-            for i in range(0, nx - 1)
-        ]
-    elif elm_type == "quad4":
-        elm = [
-            [nx * j + i, nx * j + i + 1, nx * (j + 1) + i + 1, nx * (j + 1) + i]
-            for j in range(ny - 1)
-            for i in range(nx - 1)
-        ]
-    elif elm_type == "quad9":
-        elm = [
-            [
-                nx * j + i,
-                nx * j + i + 2,
-                nx * (j + 2) + i + 2,
-                nx * (j + 2) + i,
-                nx * j + i + 1,
-                nx * (j + 1) + i + 2,
-                nx * (j + 2) + i + 1,
-                nx * (j + 1) + i,
-                nx * (j + 1) + i + 1,
-            ]
-            for j in range(0, ny - 2, 2)
-            for i in range(0, nx - 2, 2)
-        ]
-    elif elm_type == "tri3":
-        elm = []
-        for j in range(ny - 1):
-            elm += [
-                [nx * j + i, nx * j + i + 1, nx * (j + 1) + i] for i in range(nx - 1)
-            ]
-            elm += [
-                [nx * j + i + 1, nx * (j + 1) + i + 1, nx * (j + 1) + i]
-                for i in range(nx - 1)
-            ]
-    elif elm_type == "tri6":
-        elm = []
-        for j in range(0, ny - 2, 2):
-            elm += [
-                [
-                    nx * j + i,
-                    nx * j + i + 2,
-                    nx * (j + 2) + i,
-                    nx * j + i + 1,
-                    nx * (j + 1) + i + 1,
-                    nx * (j + 1) + i,
-                ]
-                for i in range(0, nx - 2, 2)
-            ]
-            elm += [
-                [
-                    nx * j + i + 2,
-                    nx * (j + 2) + i + 2,
-                    nx * (j + 2) + i,
-                    nx * (j + 1) + i + 2,
-                    nx * (j + 2) + i + 1,
-                    nx * (j + 1) + i + 1,
-                ]
-                for i in range(0, nx - 2, 2)
-            ]
-
-    elm = np.array(elm)
+        # Quad8 numbers horizontal and vertical midside nodes in separate blocks.
+        h = np.arange(nx * ny, nx * ny + len(crd2)).reshape(ny, nx - 1)
+        v = np.arange(nx * ny + len(crd2), len(crd)).reshape(ny - 1, nx)
+        elm = np.stack(
+            (
+                grid[:-1, :-1],
+                grid[:-1, 1:],
+                grid[1:, 1:],
+                grid[1:, :-1],
+                h[:-1],
+                v[:, 1:],
+                h[1:],
+                v[:, :-1],
+            ),
+            axis=-1,
+        ).reshape(-1, 8)
+    else:
+        elm = _grid_elements(grid, elm_type)
 
     if elm_type != "quad8":
         N = len(crd)

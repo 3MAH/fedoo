@@ -1,6 +1,6 @@
 import numpy as np
 from fedoo.core.mesh import Mesh
-from fedoo.mesh.simple import line_mesh, line_mesh_cylindric
+from fedoo.mesh.simple import _grid_elements, line_mesh, line_mesh_cylindric
 from fedoo.mesh.functions import quad2tri, change_elm_type
 
 
@@ -50,17 +50,15 @@ def structured_mesh_2D(
         Name of the returned mesh. If "" and data is a Mesh, the name is the same
         as data.name.
     """
+    existing = None
     if hasattr(data, "elm_type"):  # data is a mesh
-        if data.elements is None:
-            elm = []
-        else:
-            elm = list(data.elements)
+        existing = data.elements
+        if existing is not None:
             elm_type = data.elm_type
         crd = data.nodes
         if name == "":
             name = data.name
     else:
-        elm = []
         crd = data
 
     edge3 = edge3[::-1]
@@ -70,7 +68,7 @@ def structured_mesh_2D(
     x3 = crd[edge3]
     x4 = crd[edge4]
     new_crd = list(crd.copy())
-    grid = np.empty((len(x1), len(x2)))
+    grid = np.empty((len(x1), len(x2)), dtype=int)
     grid[0, :] = edge4
     grid[-1, :] = edge2
     grid[:, 0] = edge1
@@ -122,66 +120,9 @@ def structured_mesh_2D(
         grid[i, 1:-1] = np.arange(N, len(new_crd), 1)
         N = len(new_crd)
 
-    nx = grid.shape[0]
-    ny = grid.shape[1]
-
-    if elm_type == "quad4":
-        elm += [
-            [grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]]
-            for j in range(ny - 1)
-            for i in range(nx - 1)
-        ]
-    elif elm_type == "quad9":
-        elm += [
-            [
-                grid[i, j],
-                grid[i + 2, j],
-                grid[i + 2, j + 2],
-                grid[i, j + 2],
-                grid[i + 1, j],
-                grid[i + 2, j + 1],
-                grid[i + 1, j + 2],
-                grid[i, j + 1],
-                grid[i + 1, j + 1],
-            ]
-            for j in range(0, ny - 2, 2)
-            for i in range(0, nx - 2, 2)
-        ]
-    elif elm_type == "tri3":
-        for j in range(ny - 1):
-            elm += [[grid[i, j], grid[i + 1, j], grid[i, j + 1]] for i in range(nx - 1)]
-            elm += [
-                [grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]]
-                for i in range(nx - 1)
-            ]
-    elif elm_type == "tri6":
-        for j in range(0, ny - 2, 2):
-            elm += [
-                [
-                    grid[i, j],
-                    grid[i + 2, j],
-                    grid[i, j + 2],
-                    grid[i + 1, j],
-                    grid[i + 1, j + 1],
-                    grid[i, j + 1],
-                ]
-                for i in range(0, nx - 2, 2)
-            ]
-            elm += [
-                [
-                    grid[i + 2, j],
-                    grid[i + 2, j + 2],
-                    grid[i, j + 2],
-                    grid[i + 2, j + 1],
-                    grid[i + 1, j + 2],
-                    grid[i + 1, j + 1],
-                ]
-                for i in range(0, nx - 2, 2)
-            ]
-    else:
-        raise NameError("'{}' elements are not implemented".format(elm_type))
-
-    elm = np.array(elm, dtype=int)
+    elm = _grid_elements(grid.T, elm_type)
+    if existing is not None and len(existing):
+        elm = np.vstack((existing, elm)).astype(int, copy=False)
     return Mesh(np.array(new_crd), elm, elm_type, ndim=ndim, name=name)
 
 
