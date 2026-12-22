@@ -305,3 +305,31 @@ def test_corate_on_law_deprecated():
     with pytest.warns(DeprecationWarning, match="ignored"):
         assert material.corate == "log"
     assert not hasattr(fd.constitutivelaw.ElasticIsotrop(1.0, 0.3), "corate")
+
+
+@pytest.mark.parametrize("law", ["ELISO", "MODUL"])
+def test_simcoon_uses_only_the_selected_material_provider(law):
+    import simcoon
+
+    calls = []
+
+    def external(name, *args, **kwargs):
+        calls.append((name, kwargs["start"], kwargs["corate"]))
+        return simcoon.umat(name, *args, **kwargs)
+
+    problem = SimpleNamespace(time=0.0, dtime=0.1)
+    for provider in (external, None):
+        if law == "MODUL":
+            config = simcoon.modular.elastic_model(E=70000.0, nu=0.3)
+            material = fd.constitutivelaw.Simcoon.from_modular(config, umat=provider)
+        else:
+            material = fd.constitutivelaw.Simcoon(
+                law, [70000.0, 0.3, 0.0], umat=provider
+            )
+        assembly = _assembly()
+        material.initialize(assembly, problem)
+        assembly.sv["Strain"] = StrainTensorList(np.zeros((6, 1)))
+        assembly.sv["Stress"] = StressTensorList(np.zeros((6, 1)))
+        assembly.sv_start = dict(assembly.sv)
+        material.update(assembly, problem)
+    assert calls == [(law, True, 3), (law, False, 3)]
