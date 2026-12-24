@@ -194,6 +194,7 @@ def test_coplanar_tet_extreme_thin_triangle_and_quad4r_default_quadrature():
     )
     assert asm_q4r.n_elm_gp == 1
 
+
 @pytest.mark.parametrize(
     ("kind", "n_gp", "expected_measure"),
     [
