@@ -562,6 +562,9 @@ class ProblemBase:
               (umfpack if installed)
             * 'petsc': use the petsc methods (iterative or direct). petsc4py
               should be installed.
+            * Other names select a callable from the ``fedoo.linear_solvers``
+              entry point group. Register names in lowercase. Built-in solvers
+              take precedence. Plugins receive the same arguments as a function.
             * function: A user spsolve function that should have the signature
               res = solver(A,B,**kargs).
               where A is a scipy sparse matrix and B a 1d numpy array.
@@ -692,7 +695,7 @@ class ProblemBase:
             elif solver == "direct_scipy":
                 solver_func = sparse.linalg.spsolve
             else:
-                raise NameError("Choosen solver not available")
+                solver_func = _load_solver("fedoo.linear_solvers", solver)
         else:  # assume solver is a function
             solver_func = solver
 
