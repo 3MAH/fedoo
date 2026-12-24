@@ -405,6 +405,25 @@ class ConstitutiveLaw:
 from fedoo.core.boundary_conditions import ListBC
 
 
+def _load_solver(group, name):
+    """Resolve one installed provider without importing unrelated plugins."""
+    from importlib.metadata import entry_points
+
+    matches = entry_points(group=group, name=name)
+    if not matches:
+        raise NameError(
+            f"No solver named {name!r} in {group}. Is its plugin installed?"
+        )
+    if len(matches) > 1:
+        providers = ", ".join(sorted(ep.value for ep in matches))
+        raise ValueError(f"Multiple providers for {group} {name!r}: {providers}")
+    (entry,) = matches
+    solver = entry.load()
+    if not callable(solver):
+        raise TypeError(f"Solver {entry.value!r} in {group} must be callable")
+    return solver
+
+
 class ProblemBase:
     """
     Base class for defining Problems.
