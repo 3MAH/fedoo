@@ -65,6 +65,7 @@ _dict_default_n_gp = {
     "tri6r": 3,
     "tri3bubble": 3,
     "quad4": 4,
+    "quad4r": 1,
     "quad4hourglass": 1,
     "quad8": 9,
     "quad9": 9,
